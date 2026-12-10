@@ -133,6 +133,12 @@
         <span class="text-emerald-400 font-bold" id="view-mode-label">Mobile Frame</span>
       </button>
 
+      <!-- V30: Cài đặt App trên máy tính / điện thoại (ẩn khi đang chạy dạng ứng dụng đã cài) -->
+      <button data-install-app onclick="app5s.installApp()" title="Cài đặt App 5S VPI lên máy tính / điện thoại" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-2.5 py-1 rounded-lg flex items-center space-x-1 shadow-xs transition">
+        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">Cài đặt App</span>
+      </button>
+
       <!-- In báo cáo nhanh -->
       <!-- V25 FIX: trước đây in bảng dữ liệu MẪU cố định (ngày 14/10/2026, điểm giả); nay in số liệu thực theo ngày/khoa -->
       <button id="header-print-btn" style="display:none" onclick="app5s.openCustomPrintModal()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2.5 py-1 rounded-lg flex items-center space-x-1 shadow-xs transition">
@@ -285,11 +291,19 @@
   <!-- Service Worker Registration cho PWA -->
   <script>
     if ('serviceWorker' in navigator) {
+      // V30: phát hiện phiên bản mới => hiện dải "Đã có phiên bản mới – Cập nhật"
+      let hadController = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController) window.dispatchEvent(new Event('vpi-update-ready'));
+        hadController = true;
+      });
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js')
           .then((reg) => {
-            console.log('[5S-VPI] PWA Service Worker registered:', reg.scope);
-            if (reg.update) reg.update();
+            const check = () => { if (reg.update) reg.update().catch(() => {}); };
+            check();
+            setInterval(check, 15 * 60 * 1000);   // kiểm tra bản mới mỗi 15 phút
+            document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
           })
           .catch((err) => console.warn('[5S-VPI] PWA Service Worker failed:', err));
       });
@@ -300,8 +314,10 @@
   <div id="modal-container"></div>
 
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261125_v29e"></script>
+  <script src="app.js?v=20261210_v30"></script>
   <!-- V29: danh mục khu vực theo Google Sheet, phân quyền khu vực, tab Thống kê (khu vực / thi đua / cá nhân vi phạm) -->
-  <script src="app-v29.js?v=20261125_v29e"></script>
+  <script src="app-v29.js?v=20261210_v30"></script>
+  <!-- V30: hòm thư 2 chiều, cài đặt App, thông báo phiên bản mới / thông báo mới, quyền xem ảnh theo khoa -->
+  <script src="app-v30.js?v=20261210_v30"></script>
 </body>
 </html>

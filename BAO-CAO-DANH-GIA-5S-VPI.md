@@ -120,6 +120,21 @@ và kiểm thử bản sửa trên máy (localhost). Bản gốc lưu trong thư
   KHTH, Điều dưỡng); thêm phòng **Hội đồng quản trị** (id 27) và **Ban giám đốc** (id 28), không có khu vực 5S. Admin chính bấm
   "Áp dụng" (Khoa Phòng / Nhân sự / Thống kê) → chọn khoa/phòng mới cho nhân sự đang thuộc khoa cũ (`prev_department` ghi lại tên cũ).
   Chọn Khoa/phòng làm việc = HĐQT / Ban giám đốc ⇒ tự vào danh sách riêng ở tab Nhân sự và được xem báo cáo toàn viện.
+- **V30 (10/12/2026)** – tệp mới `app-v30.js`:
+  - Hòm thư 2 chiều: `admin_messages.replies[]` ({from admin|user, status, text, at}) + `handle_status`
+    (new / received / processing / done / declined). Máy chủ ghi người gửi, CBNV chỉ nối thêm ý kiến của mình;
+    CBNV được báo khi có phản hồi; Admin được báo khi CBNV gửi thêm.
+  - Cài đặt App: nút "Cài đặt App" (beforeinstallprompt) + hướng dẫn Chrome / Edge / Safari / iPhone / Android; manifest bỏ khóa xoay dọc.
+  - Đồng bộ: tải toàn bộ theo trang 1.500 bản ghi (con trỏ khóa, không sót / trùng) → mỗi phản hồi ~0,65 MB (<4,5 MB của Vercel);
+    đồng bộ thay đổi không còn gọi đếm phiên bản (giảm 1/2 truy vấn); chu kỳ 12 giây khi đang thao tác, 45 giây khi để yên,
+    lệch ngẫu nhiên 0–25 %; gửi ảnh ngay khi bấm gửi và tải lại bản máy chủ ngay sau đó; RETENTION_DAYS mặc định 45;
+    báo cáo khoảng dài tải theo từng 92 ngày.
+  - Ảnh 5S: `view_for` ẩn đường dẫn ảnh (`photo_hidden`) của khu vực ngoài phạm vi (khoa mình / khu vực được giao / Ban 5S /
+    lãnh đạo / HĐQT / BGĐ); máy chủ giữ ảnh gốc khi bản ghi gửi lại thiếu ảnh.
+  - Thông báo: dải "Đã có phiên bản mới – Cập nhật" (service worker), "Có gì mới", báo thông báo toàn viện / khoa mới.
+  - Sửa lỗi tiềm ẩn: thông báo nội bộ khoa của lãnh đạo khoa bị máy chủ từ chối; tải toàn bộ có thể vượt 4,5 MB khi dữ liệu lớn;
+    còn nút "Xem chi tiết / Báo cáo" ở một số màn hình với tài khoản thường.
+  - Kiểm thử máy chủ: 28 kiểm tra với Supabase giả lập (quyền ảnh, phân trang, hòm thư, thông báo khoa, báo cáo, cấp mật khẩu).
 - **Quyền** (V29d): "Xóa dữ liệu & triển khai mới" chỉ tài khoản Admin chính (`ADMIN_CODES`), kể cả máy chủ. Báo cáo 5S / Xuất Excel /
   In báo cáo / tab Thống kê chỉ cho lãnh đạo khoa phòng, người duyệt 5S, HĐQT/BGĐ, Admin; tài khoản thường bị ẩn và máy chủ từ chối `/api/report`.
 - **Phân quyền khu vực** (`staff.area_scope = {all, rooms[]}`, chỉ Admin sửa, máy chủ kiểm tra): Thống kê → "Phân quyền khu vực"

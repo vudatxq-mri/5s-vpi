@@ -819,7 +819,7 @@ class App5S {
         localStorage.setItem('vpi_5s_saved_auth', JSON.stringify(savedAuth));
       }
     } catch (e) {}
-    const CURRENT_VERSION = 'v29e_20261125';
+    const CURRENT_VERSION = 'v30_20261210';
     try {
       const savedVer = localStorage.getItem('vpi_5s_app_version');
       if (savedVer !== CURRENT_VERSION) {
@@ -827,7 +827,7 @@ class App5S {
         if ('caches' in window) {
           caches.keys().then(keys => {
             keys.forEach(k => {
-              if (k !== 'vpi-5s-cache-v29e_20261125') caches.delete(k);
+              if (k !== 'vpi-5s-cache-v30_20261210') caches.delete(k);
             });
           });
         }
@@ -1413,7 +1413,7 @@ class App5S {
 
     const schedules = this.data.schedules || { rooms_schedule: [] };
     const roomSchedules = schedules.rooms_schedule || [];
-    const dateRoomSchedules = roomSchedules.filter(rs => String(rs.department_id) === String(deptId) && rs.post_shift_5s && rs.post_shift_5s.photo);
+    const dateRoomSchedules = roomSchedules.filter(rs => String(rs.department_id) === String(deptId) && this.hasShiftPhoto(rs.post_shift_5s));
 
     const doneRooms = [];
     const missingRooms = [];
@@ -1422,7 +1422,7 @@ class App5S {
       const hasAudit = dateAudits.some(a => (a.room_id == room.id || a.location === room.name) && (a.photo_after || a.photo || a.status === 'approved' || a.status === 'pending'));
       const hasSchedulePhoto = dateRoomSchedules.some(rs => rs.room_id == room.id);
       const rs = this.getRoomSchedule(room.id);
-      const hasCurrentShiftPhoto = rs && rs.post_shift_5s && rs.post_shift_5s.photo && (rs.post_shift_5s.status === 'submitted' || rs.post_shift_5s.status === 'approved');
+      const hasCurrentShiftPhoto = rs && this.hasShiftPhoto(rs.post_shift_5s) && (rs.post_shift_5s.status === 'submitted' || rs.post_shift_5s.status === 'approved');
 
       if (hasAudit || hasSchedulePhoto || hasCurrentShiftPhoto) {
         doneRooms.push(room);
@@ -1897,7 +1897,7 @@ class App5S {
     const pending5s = working.filter(rs => !rs.post_shift_5s || rs.post_shift_5s.status === 'pending');
 
     // Thống kê ảnh 5S kết thúc ca bàn giao (V8)
-    const allSubmittedPhotos = roomSchedules.filter(rs => rs.post_shift_5s && rs.post_shift_5s.photo);
+    const allSubmittedPhotos = roomSchedules.filter(rs => this.hasShiftPhoto(rs.post_shift_5s));
     const pendingReviewCount = allSubmittedPhotos.filter(rs => rs.post_shift_5s.status === 'submitted' || rs.post_shift_5s.status === 'pending').length;
     const approvedCount = allSubmittedPhotos.filter(rs => rs.post_shift_5s.status === 'approved').length;
     const rejectedCount = allSubmittedPhotos.filter(rs => rs.post_shift_5s.status === 'rejected').length;
@@ -3966,6 +3966,8 @@ Trân trọng cảm ơn!`);
     this.currentShiftPhotoTakenAt = null;
     this.newAuditState.afterPhoto = null;
     this.saveData();
+    // V30: gửi ảnh lên máy chủ NGAY (không chờ hàng đợi 0,6 giây / chu kỳ đồng bộ)
+    if (this.authToken && navigator.onLine !== false) this.flushOutbox();
     this.closeModal();
     this.render();
     this.showToast(navigator.onLine === false
@@ -3980,7 +3982,12 @@ Trân trọng cảm ơn!`);
 
   isShiftDone(rs) {
     const p = rs && rs.post_shift_5s;
-    return !!(p && ['submitted', 'approved', 'rejected'].includes(p.status) && this.isPhotoUploaded(p.photo));
+    return !!(p && ['submitted', 'approved', 'rejected'].includes(p.status) && (this.isPhotoUploaded(p.photo) || p.photo_hidden));
+  }
+
+  // V30: khu vực đã có ảnh nộp (kể cả ảnh của khoa khác bị máy chủ ẩn đường dẫn: photo_hidden)
+  hasShiftPhoto(p) {
+    return !!(p && (p.photo || p.photo_hidden));
   }
 
 
@@ -4227,7 +4234,7 @@ Trân trọng cảm ơn!`);
     } else if (statusFilter === 'pending_review') {
       filteredRooms = filteredRooms.filter(r => {
         const rs = this.getRoomSchedule(r.id);
-        return rs.post_shift_5s && rs.post_shift_5s.photo && (rs.post_shift_5s.status === 'submitted' || rs.post_shift_5s.status === 'pending');
+        return this.hasShiftPhoto(rs.post_shift_5s) && (rs.post_shift_5s.status === 'submitted' || rs.post_shift_5s.status === 'pending');
       });
     } else if (statusFilter === 'approved_5s') {
       filteredRooms = filteredRooms.filter(r => {
@@ -4242,7 +4249,7 @@ Trân trọng cảm ơn!`);
     } else if (statusFilter === 'all_submitted') {
       filteredRooms = filteredRooms.filter(r => {
         const rs = this.getRoomSchedule(r.id);
-        return rs.post_shift_5s && rs.post_shift_5s.photo;
+        return this.hasShiftPhoto(rs.post_shift_5s);
       });
     }
 
@@ -6770,7 +6777,7 @@ Trân trọng cảm ơn!`);
     if (targetDate === this.getTodayDateString()) {
       const roomSchedules = (this.data.schedules && this.data.schedules.rooms_schedule) || [];
       roomSchedules.forEach(rs => {
-        if (rs.post_shift_5s && rs.post_shift_5s.photo) {
+        if (this.hasShiftPhoto(rs.post_shift_5s)) {
           const exists = dateAudits.some(a => a.room_id == rs.room_id);
           if (!exists) {
             const rm = rooms.find(r => r.id == rs.room_id) || { name: 'Buồng phòng', department_id: rs.department_id };
@@ -9572,7 +9579,7 @@ Trân trọng cảm ơn!`);
 
     const schedules = this.data.schedules || { rooms_schedule: [] };
     const roomSchedules = schedules.rooms_schedule || [];
-    const dateRoomSchedules = roomSchedules.filter(rs => rs.post_shift_5s && rs.post_shift_5s.photo);
+    const dateRoomSchedules = roomSchedules.filter(rs => this.hasShiftPhoto(rs.post_shift_5s));
 
     const completedDeptIds = new Set([
       ...dateAudits.map(a => a.department_id),
@@ -10149,7 +10156,7 @@ Trân trọng cảm ơn!`);
     targetRooms.forEach(rm => {
       const rs = this.getRoomSchedule(rm.id, date);
       const audit = audits.find(a => a.room_id == rm.id);
-      const hasPhoto = !!(rs.post_shift_5s && rs.post_shift_5s.photo) || !!(audit && audit.after_photo);
+      const hasPhoto = !!(this.hasShiftPhoto(rs.post_shift_5s)) || !!(audit && audit.after_photo);
       const isAppr = (rs.post_shift_5s && rs.post_shift_5s.status === 'approved') || (audit && (audit.status === 'approved' || audit.evaluation_result === 'pass'));
       const isRej = (rs.post_shift_5s && rs.post_shift_5s.status === 'rejected') || (audit && (audit.status === 'rejected' || audit.evaluation_result === 'fail'));
 
@@ -10260,7 +10267,7 @@ Trân trọng cảm ơn!`);
                 const isWorking = rs.is_working;
                 const s5 = rs.post_shift_5s || {};
                 const staffNames = (rs.staff_assigned || []).map(s => s.name).join(', ') || s5.submitted_by || (audit ? audit.sender_name : 'Nhân sự ca trực');
-                const hasPhoto = !!(s5.photo || (audit && audit.after_photo));
+                const hasPhoto = !!(s5.photo || s5.photo_hidden || (audit && (audit.after_photo || audit.photo_hidden)));
                 const isApproved = (s5.status === 'approved') || (audit && (audit.status === 'approved' || audit.evaluation_result === 'pass'));
                 const isRejected = (s5.status === 'rejected') || (audit && (audit.status === 'rejected' || audit.evaluation_result === 'fail'));
 
@@ -10557,7 +10564,13 @@ Trân trọng cảm ơn!`);
   scheduleNextPull() {
     if (this.syncTimer) clearTimeout(this.syncTimer);
     if (document.visibilityState === 'hidden') { this.syncTimer = null; return; }
-    const delay = Math.min(this.syncBaseDelay * Math.pow(2, this.syncFailCount || 0), 300000);
+    // V30: chịu tải ~1000 CBNV cùng lúc
+    // - Đang thao tác (2 phút gần nhất): 12 giây/lần; mở app nhưng không thao tác: 45 giây/lần; app chạy nền: dừng
+    // - Lệch ngẫu nhiên 0–25% để 1000 máy không gọi máy chủ cùng một thời điểm
+    // - Máy chủ lỗi: giãn dần tối đa 5 phút
+    const active = this.lastInteractionAt && Date.now() - this.lastInteractionAt < 120000;
+    const base = active ? 12000 : 45000;
+    const delay = Math.min(base * Math.pow(2, this.syncFailCount || 0), 300000) * (1 + Math.random() * 0.25);
     this.syncTimer = setTimeout(async () => {
       await this.pullStateFromServer();
       // Dữ liệu mới đến lúc người dùng đang thao tác => cập nhật khi rảnh tay
@@ -10772,6 +10785,8 @@ Trân trọng cảm ơn!`);
         if (hadPhotos) {
           this.showToast('✅ Đã gửi ảnh 5S lên máy chủ — khu vực được ghi nhận ĐÃ THỰC HIỆN.');
           if (!this.isUserBusy()) this.render(); else this.pendingSyncRender = true;
+          // V30: lấy ngay bản đã ghi trên máy chủ (giờ máy chủ, người nộp) thay vì chờ chu kỳ đồng bộ kế
+          setTimeout(() => this.pullStateFromServer(), 400);
         }
       } catch (e) {
         this.syncFailCount = Math.min((this.syncFailCount || 0) + 1, 5);
@@ -10893,7 +10908,7 @@ Trân trọng cảm ơn!`);
     }
     // Ghi nhớ phiên bản đã nhận (chỉ giữ vùng gần đây cho gọn)
     records.forEach(r => { if (r.v) seen[r.c + '\u0001' + r.k] = r.v; });
-    const floor = (res.version || 0) - 300;
+    const floor = (res.version || this.syncVersion || 0) - 300;
     Object.keys(seen).forEach(id => { if (seen[id] < floor) delete seen[id]; });
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch (e) {}
     return out;
@@ -10910,6 +10925,16 @@ Trân trọng cảm ơn!`);
       const since = full ? 0 : Math.max(0, this.syncVersion - 50);
       const res = await this.apiFetch('sync?since=' + since);
       if (!res) return false;
+      // V30: tải toàn bộ theo từng trang (mỗi trang < 4,5 MB) => không lỗi khi dữ liệu toàn viện lớn dần
+      if (res.full && res.next) {
+        let after = res.next, guard = 0;
+        while (after && guard++ < 200) {
+          const page = await this.apiFetch('sync?since=0&after=' + encodeURIComponent(after));
+          if (!page || !Array.isArray(page.records)) throw new Error('Tải dữ liệu chưa trọn vẹn');
+          res.records = res.records.concat(page.records);
+          after = page.next;
+        }
+      }
       this.syncFailCount = 0;
       // V28 FIX: bỏ các bản ghi đã nhận ở lần trước (vùng chồng lấn an toàn) hoặc giống hệt dữ liệu trên máy
       // => KHÔNG vẽ lại màn hình mỗi 10 giây (nguyên nhân lỗi nhảy trang / tải lại ảnh liên tục)

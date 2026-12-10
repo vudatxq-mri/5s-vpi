@@ -390,6 +390,24 @@ def check_op(u, op, existing, rooms_cache, password_updates):
     if c == 'singleton':
         if k == 'data_reset':
             return False, None, 'Mốc xóa dữ liệu chỉ do máy chủ ghi'
+        if k == 'hospital' and not is_leader(u) and is_manager(u) and isinstance(d, dict):
+            # V30: lãnh đạo khoa chỉ được phát / sửa THÔNG BÁO NỘI BỘ của khoa mình (trước đây bị từ chối
+            # vì cả cấu hình bệnh viện chỉ Ban chỉ đạo được sửa => thông báo khoa không tới máy khác)
+            dept = str(u.get('department_id'))
+            cur = dict(existing) if isinstance(existing, dict) else {}
+            notices = dict(cur.get('dept_notices') or {})
+            new_n = (d.get('dept_notices') or {}).get(dept)
+            if new_n == notices.get(dept):
+                return False, None, 'Chỉ Ban chỉ đạo được sửa cấu hình bệnh viện'
+            if isinstance(new_n, dict):
+                n = {f: new_n.get(f) for f in ('enabled', 'title', 'content', 'updatedAt', 'scope', 'author')}
+                n['department_id'] = u.get('department_id')
+                n['scope'] = 'department'
+                notices[dept] = n
+            else:
+                notices.pop(dept, None)
+            cur['dept_notices'] = notices
+            return True, cur, ''
         if k in ('hospital', 'criteria'):
             return (True, d, '') if is_leader(u) else (False, None, 'Chỉ Ban chỉ đạo được sửa cấu hình bệnh viện')
         if k in ('shift_config', 'schedules_meta'):
@@ -463,6 +481,12 @@ def check_op(u, op, existing, rooms_cache, password_updates):
                 return True, None, ''
             return False, None, 'Không có quyền xóa phiếu này'
         d = dict(d)
+        # V30: máy khách không được xem ảnh (ảnh bị ẩn khi tải về) => giữ nguyên ảnh đang có trên máy chủ
+        d.pop('photo_hidden', None)
+        if existing:
+            for f in PHOTO_FIELDS_AUDIT:
+                if existing.get(f) and not d.get(f):
+                    d[f] = existing[f]
         # Người gửi phiếu do máy chủ ghi nhận (không tin dữ liệu từ máy khách)
         if existing is None:
             d['sender_code'] = u['code']
@@ -498,6 +522,8 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             return (True, None, '') if is_manager(u) else (False, None, 'Không có quyền xóa lịch')
         d = dict(d)
         d.pop('_auto', None)
+        if isinstance(d.get('post_shift_5s'), dict) and 'photo_hidden' in d['post_shift_5s']:
+            d['post_shift_5s'] = {k2: v2 for k2, v2 in d['post_shift_5s'].items() if k2 != 'photo_hidden'}
         ex_post = (existing or {}).get('post_shift_5s') or None
         in_post = d.get('post_shift_5s') or None
         # Bản ghi trống (không ảnh, không có dấu "xóa có chủ đích") không được ghi đè ảnh đã nộp từ máy khác
@@ -545,15 +571,39 @@ def check_op(u, op, existing, rooms_cache, password_updates):
     if c == 'admin_messages':
         if is_delete:
             return (True, None, '') if is_admin(u) else (False, None, 'Không có quyền')
-        if is_leader(u) or existing is None:
+        if is_leader(u):
+            return True, d, ''
+        if existing is None:
+            # Tin mới của CBNV: người gửi do máy chủ ghi nhận, chưa có phản hồi / trạng thái xử lý
+            d = dict(d)
+            d['sender_code'] = norm_code(u['code'])
+            for f in ('reply', 'reply_date', 'admin_read', 'handled_by'):
+                d.pop(f, None)
+            d['status'] = 'received'
+            d['handle_status'] = 'new'
+            d['replies'] = []
             return True, d, ''
         if norm_code(existing.get('sender_code')) == norm_code(u['code']):
             d = dict(d)
-            for f in ('reply', 'status', 'reply_date', 'admin_read'):
+            for f in ('reply', 'status', 'reply_date', 'admin_read', 'handle_status', 'handled_by', 'sender_code'):
                 if f in existing:
                     d[f] = existing[f]
                 else:
                     d.pop(f, None)
+            # V30: CBNV chỉ được NỐI THÊM ý kiến của mình vào cuối luồng trao đổi, không sửa phản hồi của Admin
+            old_r = existing.get('replies') if isinstance(existing.get('replies'), list) else []
+            new_r = d.get('replies') if isinstance(d.get('replies'), list) else []
+            added = []
+            if len(new_r) > len(old_r):
+                for x in new_r[len(old_r):][:5]:
+                    if isinstance(x, dict) and str(x.get('text') or '').strip():
+                        added.append({'from': 'user', 'by_code': norm_code(u['code']),
+                                      'by_name': clean_text(str(u.get('name') or ''))[:80],
+                                      'text': clean_text(str(x.get('text')))[:1000],
+                                      'at': (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).strftime('%H:%M %d/%m/%Y')})
+            d['replies'] = old_r + added
+            if added:
+                d['admin_read'] = False   # Admin được báo có ý kiến mới
             return True, d, ''
         return False, None, 'Không có quyền'
 
@@ -744,9 +794,13 @@ def admin_reset_password(u, target, msg_id=None):
         if not m or m.get('status') == 'replied':
             continue
         m = dict(m)
-        m.update({'status': 'replied', 'admin_read': True, 'read_by_user': False, 'reply_date': now,
-                  'reply': 'Đã cấp lại mật khẩu tạm lúc %s. Liên hệ người cấp (%s) để nhận mật khẩu, '
-                           'đăng nhập và đổi mật khẩu mới.' % (now, clean_text(str(u.get('name') or u['code'])))})
+        text = ('Đã cấp lại mật khẩu tạm lúc %s. Liên hệ người cấp (%s) để nhận mật khẩu, '
+                'đăng nhập và đổi mật khẩu mới.' % (now, clean_text(str(u.get('name') or u['code']))))
+        replies = list(m.get('replies') or []) if isinstance(m.get('replies'), list) else []
+        replies.append({'from': 'admin', 'by_code': norm_code(u['code']), 'by_name': clean_text(str(u.get('name') or ''))[:80],
+                        'status': 'done', 'text': text, 'at': now})
+        m.update({'status': 'replied', 'handle_status': 'done', 'admin_read': True, 'read_by_user': False,
+                  'reply_date': now, 'reply': text, 'replies': replies, 'handled_by': norm_code(u['code'])})
         rest('POST', 'records', {'on_conflict': 'collection,key'}, [{
             'collection': 'admin_messages', 'key': k, 'data': m, 'deleted': False,
             'rec_date': None, 'updated_by': norm_code(u['code'])}], prefer='resolution=merge-duplicates,return=minimal')
@@ -779,14 +833,89 @@ def _can_see_message(u, d):
     return is_admin(u) or is_leader(u) or norm_code((d or {}).get('sender_code')) == norm_code(u.get('code'))
 
 
+_ROOMS_DEPT = {'at': 0, 'map': {}}
+
+
+def rooms_dept_map():
+    """Khu vực -> khoa/phòng (1 truy vấn, giữ 60 giây trong phiên bản hàm đang chạy)."""
+    now = time.time()
+    if now - _ROOMS_DEPT['at'] > 60:
+        rows = rest('GET', 'records', {'select': 'key,data', 'collection': 'eq.rooms', 'deleted': 'eq.false'}) or []
+        _ROOMS_DEPT['map'] = {str(r['key']): (r.get('data') or {}).get('department_id') for r in rows}
+        _ROOMS_DEPT['at'] = now
+    return _ROOMS_DEPT['map']
+
+
+def is_board(u):
+    return u.get('leader_group') in BOARD_GROUPS or str(u.get('department_id')) in BOARD_DEPT_IDS
+
+
+def can_view_room_photos(u, room_id, dept_id=None, rooms_map=None):
+    """V30: ai được xem ẢNH 5S của một khu vực.
+    - Admin, Ban chỉ đạo / giám sát toàn viện, HĐQT, Ban giám đốc: toàn viện
+    - Tài khoản trong Ban 5S (được duyệt ảnh): toàn viện, hoặc chỉ các khu vực được phân công nếu Admin đã giao riêng
+    - Người được giao khu vực riêng: các khu vực đó
+    - Mọi tài khoản: khu vực thuộc khoa/phòng mình đang làm việc
+    """
+    if is_leader(u) or is_board(u):
+        return True
+    if dept_id is None and room_id is not None:
+        dept_id = (rooms_map if rooms_map is not None else rooms_dept_map()).get(str(room_id))
+    if same_dept(dept_id, u.get('department_id')):
+        return True
+    sc = u.get('area_scope')
+    if isinstance(sc, dict) and (sc.get('all') is True or isinstance(sc.get('rooms'), list)):
+        return sc.get('all') is True or str(room_id) in {str(x) for x in (sc.get('rooms') or [])}
+    return u.get('can_review') is True   # Ban 5S chưa giao riêng => toàn viện
+
+
+PHOTO_FIELDS_AUDIT = ('after_photo', 'before_photo', 'photo')
+
+
+def _hide_photos(c, d):
+    d = dict(d)
+    if c == 'rooms_schedule':
+        p = d.get('post_shift_5s')
+        if isinstance(p, dict) and p.get('photo'):
+            p = dict(p)
+            p['photo'] = ''
+            p['photo_hidden'] = True
+            d['post_shift_5s'] = p
+    else:
+        hid = False
+        for f in PHOTO_FIELDS_AUDIT:
+            if d.get(f):
+                d[f] = ''
+                hid = True
+        if hid:
+            d['photo_hidden'] = True
+    return d
+
+
 def view_for(u, result):
-    """Bảo vệ dữ liệu cá nhân (NĐ 13/2023): mỗi người chỉ tải phần mình được xem."""
+    """Bảo vệ dữ liệu cá nhân (NĐ 13/2023): mỗi người chỉ tải phần mình được xem.
+    V30: ảnh 5S của khoa/phòng khác bị ẩn (máy khách vẫn biết khu vực đã / chưa thực hiện, không nhận đường dẫn ảnh)."""
     me = norm_code(u.get('code'))
     out = []
+    rmap = None
+    see_all = is_leader(u) or is_board(u)
     for r in result['records']:
         d = r.get('d')
         if r['c'] == 'admin_messages' and d is not None and not _can_see_message(u, d):
             continue
+        if not see_all and r['c'] in ('rooms_schedule', 'audits') and isinstance(d, dict):
+            mine = norm_code(d.get('sender_code')) == me or \
+                norm_code(((d.get('post_shift_5s') or {}) if r['c'] == 'rooms_schedule' else {}).get('submitted_by_code')) == me
+            if not mine:
+                if rmap is None:
+                    rmap = rooms_dept_map()
+                rid = d.get('room_id')
+                dept = rmap.get(str(rid)) if rid is not None else d.get('department_id')
+                if dept is None:
+                    dept = d.get('department_id')
+                if not can_view_room_photos(u, rid, dept, rmap):
+                    r = dict(r, d=_hide_photos(r['c'], d))
+                    d = r['d']
         if r['c'] == 'staff' and isinstance(d, dict) and not is_admin(u) and norm_code(r['k']) != me:
             d = dict(d)
             d.pop('birth_date', None)
@@ -810,30 +939,60 @@ def keep_private_fields(collection, data, existing):
     return data
 
 
-def pull(since):
-    version = current_version()
-    if since and since > 0:
+FULL_PAGE = 1500   # V30: tải toàn bộ theo từng trang (mỗi phản hồi < giới hạn 4,5 MB của Vercel)
+
+
+def _pq(v):
+    """Giá trị trong bộ lọc PostgREST (đặt trong ngoặc kép, thoát ký tự)."""
+    return '"%s"' % str(v).replace('\\', '\\\\').replace('"', '\\"')
+
+
+def encode_cursor(c, k):
+    return _b64u(json.dumps([c, k]).encode())
+
+
+def decode_cursor(s):
+    try:
+        c, k = json.loads(_b64u_dec(str(s)))
+        return str(c), str(k)
+    except Exception:
+        return None
+
+
+def pull(since, after=None):
+    """Đồng bộ dữ liệu.
+    - since > 0: chỉ trả các bản ghi thay đổi sau phiên bản `since` (1 truy vấn, không đếm lại phiên bản).
+    - since = 0 hoặc quá nhiều thay đổi: tải toàn bộ theo trang (khóa tăng dần, không bỏ sót khi dữ liệu
+      thay đổi giữa các trang); `next` = con trỏ trang kế tiếp (None = hết).
+    """
+    if since and since > 0 and not after:
         rows = rest('GET', 'records', {
             'select': 'collection,key,data,deleted,version', 'version': 'gt.%d' % since,
             'order': 'version', 'limit': str(PAGE + 1)})
         if rows is not None and len(rows) <= PAGE:
+            # Đã lấy đủ mọi thay đổi sau `since` (sắp theo phiên bản) => phiên bản mới nhất là của dòng cuối.
+            # Không có thay đổi: trả None để máy khách giữ nguyên phiên bản đang có.
+            version = max((r.get('version') or 0) for r in rows) if rows else None
             return {'version': version, 'full': False, 'records': _fmt(rows)}
     try:
-        days = int(env('RETENTION_DAYS', '90') or 90)
+        days = int(env('RETENTION_DAYS', '45') or 45)
     except ValueError:
-        days = 90
+        days = 45
     cutoff = (_dt.date.today() - _dt.timedelta(days=days)).isoformat()
-    out, offset = [], 0
-    while True:
-        rows = rest('GET', 'records', {
-            'select': 'collection,key,data,deleted,version', 'deleted': 'eq.false',
-            'or': '(rec_date.is.null,rec_date.gte.%s)' % cutoff,
-            'order': 'collection,key', 'limit': str(PAGE), 'offset': str(offset)})
-        out.extend(rows or [])
-        if not rows or len(rows) < PAGE:
-            break
-        offset += PAGE
-    return {'version': version, 'full': True, 'records': _fmt(out)}
+    cur = decode_cursor(after) if after else None
+    # Phiên bản chụp TRƯỚC khi đọc trang đầu: thay đổi xảy ra trong lúc tải các trang sau sẽ được lấy lại ở lần đồng bộ kế.
+    version = current_version() if not cur else None
+    q = {'select': 'collection,key,data,deleted,version', 'deleted': 'eq.false',
+         'order': 'collection,key', 'limit': str(FULL_PAGE)}
+    date_f = 'or(rec_date.is.null,rec_date.gte.%s)' % cutoff
+    if cur:
+        q['and'] = '(%s,or(collection.gt.%s,and(collection.eq.%s,key.gt.%s)))' % (
+            date_f, _pq(cur[0]), _pq(cur[0]), _pq(cur[1]))
+    else:
+        q['or'] = '(rec_date.is.null,rec_date.gte.%s)' % cutoff
+    rows = rest('GET', 'records', q) or []
+    nxt = encode_cursor(rows[-1]['collection'], rows[-1]['key']) if len(rows) >= FULL_PAGE else None
+    return {'version': version, 'full': True, 'records': _fmt(rows), 'next': nxt}
 
 
 # ---------------------------------------------------------------------------

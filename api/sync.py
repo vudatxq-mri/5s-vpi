@@ -20,7 +20,8 @@ class handler(BaseHTTPRequestHandler):
                 since = int((qs.get('since') or ['0'])[0])
             except ValueError:
                 since = 0
-            return 200, core.view_for(user, core.pull(since))
+            after = (qs.get('after') or [None])[0]
+            return 200, core.view_for(user, core.pull(since, after))
         core.run(self, go)
 
     def do_POST(self):

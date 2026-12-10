@@ -566,7 +566,7 @@
     return list.filter(rs => rs && !rs._auto && rs.date >= from && rs.date <= to).map(rs => {
       const p = rs.post_shift_5s || {};
       return {
-        r: rs.room_id, d: rs.date, w: rs.is_working !== false, s: p.status || '', u: this.isPhotoUploaded(p.photo),
+        r: rs.room_id, d: rs.date, w: rs.is_working !== false, s: p.status || '', u: this.isPhotoUploaded(p.photo) || !!p.photo_hidden,
         b: p.submitted_by || '', bc: p.submitted_by_code || '', t: p.submitted_at || '', sa: p.server_at || '',
         ev: p.evaluated_by || '', is: p.issue || '',
         st: (rs.staff_assigned || []).map(x => ({ code: x.code || '', name: x.name || '', role: x.role || '' }))
@@ -581,7 +581,7 @@
     const fresh = c && c.key === key && Date.now() - c.at < 60000;
     if (this.authToken && !fresh && this.statsLoadingKey !== key) {
       this.statsLoadingKey = key;
-      this.apiFetch(`report?from=${st.from}&to=${st.to}`).then(res => {
+      (this.fetchReportChunked ? this.fetchReportChunked(st.from, st.to) : this.apiFetch(`report?from=${st.from}&to=${st.to}`)).then(res => {
         this.statsCache = { key, at: Date.now(), rows: (res && res.rows) || [], today: (res && res.today) || this.getTodayDateString(), source: 'server' };
       }).catch(err => {
         this.statsCache = { key, at: Date.now(), rows: this.localStatsRows(st.from, st.to), today: this.getTodayDateString(), source: 'local', error: err && err.message };
