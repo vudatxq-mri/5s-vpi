@@ -20,9 +20,13 @@
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
   const APP_RELEASE = {
-    version: 'V30',
-    date: '10/12/2026',
+    version: 'V31',
+    date: '12/12/2026',
     notes: [
+      'Lịch sử chụp & chấm 5S theo từng ngày: đủ mọi ảnh đã gửi trong ngày, sang ngày mới tự chuyển sang ngày mới; giờ ghi nhận theo giờ chuẩn của máy chủ.',
+      'Bỏ ca đêm. Khung giờ ca sáng / ca chiều riêng cho Khối chuyên môn và Khối hành chính.',
+      'Sửa thống kê hoạt động (không còn số âm, đúng theo ngày đang chọn); bấm từng ô để xem danh sách khu vực tương ứng.',
+      'Đánh giá 5S khoa/phòng: chỉ rõ khu vực đạt / chưa đạt, thời hạn và yêu cầu khắc phục tùy chỉnh, gửi thông báo tới trưởng khoa, ĐD trưởng, cá nhân vi phạm; người nhận báo đã khắc phục.',
       'Hòm thư góp ý 2 chiều: Admin trả lời kèm trạng thái xử lý, CBNV được báo khi có phản hồi và gửi thêm ý kiến.',
       'Cài đặt App 5S VPI trên máy tính (Chrome, Edge, Safari) và điện thoại: nút “Cài đặt App” trên thanh đầu trang.',
       'Ảnh 5S gửi lên máy chủ ngay sau khi bấm gửi; các máy khác cập nhật trong vài giây.',

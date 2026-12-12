@@ -120,6 +120,19 @@ và kiểm thử bản sửa trên máy (localhost). Bản gốc lưu trong thư
   KHTH, Điều dưỡng); thêm phòng **Hội đồng quản trị** (id 27) và **Ban giám đốc** (id 28), không có khu vực 5S. Admin chính bấm
   "Áp dụng" (Khoa Phòng / Nhân sự / Thống kê) → chọn khoa/phòng mới cho nhân sự đang thuộc khoa cũ (`prev_department` ghi lại tên cũ).
   Chọn Khoa/phòng làm việc = HĐQT / Ban giám đốc ⇒ tự vào danh sách riêng ở tab Nhân sự và được xem báo cáo toàn viện.
+- **V31 (12/12/2026)** – tệp mới `app-v31.js`:
+  - Giờ chuẩn: độ lệch đồng hồ lấy từ tiêu đề `Date` của mọi phản hồi `/api`; `getTodayDateString`, dấu thời gian trên ảnh dùng giờ máy chủ;
+    máy chủ ghi `audit_date / audit_time / server_at` theo giờ Việt Nam cho phiếu mới (giữ `device_date` để đối chiếu); cảnh báo khi đồng hồ máy lệch ≥ 5 phút.
+  - Lịch sử: mỗi khu vực 1 thẻ / ngày (nguồn: lịch khu vực + phiếu), số lần nộp, giờ máy chủ, cảnh báo lệch giờ; mặc định hôm nay, qua nửa đêm tự sang ngày mới;
+    mở chấm ảnh đúng ngày của ảnh (trước đây lấy ngày đang chọn ở lịch).
+  - Khung giờ: bỏ ca đêm; `shift_config.blocks.{clinical, admin}.{morning, afternoon}`; khối theo `departments.category` (functional / board = hành chính).
+  - Thống kê hoạt động: sửa lỗi đếm bản ghi mọi ngày ("Nghỉ -87", 250 %); nay theo ngày đang chọn, mỗi khu vực 1 dòng, khớp bộ lọc; bấm ô => cuộn tới danh sách.
+  - Đánh giá khoa: `department_evaluations.areas[]` (pass / fail / missing + lỗi), `remedy_deadline`, `remedy_due`, `remedy_request`, `recipients[]`
+    (lãnh đạo khoa, ĐD/KTV/HS trưởng, cá nhân phụ trách khu vực chưa đạt), `acks{}` (người nhận chỉ ghi được xác nhận của mình);
+    máy chủ chỉ gửi đánh giá cho Ban 5S / lãnh đạo, người trong khoa, người nhận. Thông báo 5S của tôi (chuông) + ảnh bị nhắc lỗi.
+  - Tải nhanh: ảnh trong danh sách tải lười (`loading="lazy"`); không trộn phiếu cũ trong IndexedDB khi đã kết nối máy chủ;
+    chu kỳ đồng bộ 10 giây (đang thao tác) / 15 giây (người duyệt, lãnh đạo) / 30 giây (để yên).
+  - Kiểm thử máy chủ: 35 kiểm tra (thêm giờ máy chủ cho phiếu, xác nhận khắc phục, quyền xem đánh giá khoa).
 - **V30 (10/12/2026)** – tệp mới `app-v30.js`:
   - Hòm thư 2 chiều: `admin_messages.replies[]` ({from admin|user, status, text, at}) + `handle_status`
     (new / received / processing / done / declined). Máy chủ ghi người gửi, CBNV chỉ nối thêm ý kiến của mình;

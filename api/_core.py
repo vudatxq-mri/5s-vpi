@@ -490,6 +490,17 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         # Người gửi phiếu do máy chủ ghi nhận (không tin dữ liệu từ máy khách)
         if existing is None:
             d['sender_code'] = u['code']
+            # V31: ngày giờ gửi theo GIỜ MÁY CHỦ (Việt Nam), không theo đồng hồ điện thoại
+            vn_now = _dt.datetime.utcnow() + _dt.timedelta(hours=7)
+            d['server_at'] = vn_now.strftime('%Y-%m-%d %H:%M')
+            if d.get('device_date') is None and d.get('audit_date'):
+                d['device_date'] = '%s %s' % (d.get('audit_date'), d.get('audit_time') or '')
+            d['audit_date'] = vn_now.strftime('%Y-%m-%d')
+            d['audit_time'] = vn_now.strftime('%H:%M')
+        elif existing.get('server_at'):
+            for f in ('server_at', 'audit_date', 'audit_time', 'device_date'):
+                if f in existing:
+                    d[f] = existing[f]
         else:
             d['sender_code'] = existing.get('sender_code') or d.get('sender_code')
         if can_review(u):
@@ -566,7 +577,22 @@ def check_op(u, op, existing, rooms_cache, password_updates):
     if c == 'department_evaluations':
         if is_delete:
             return (True, None, '') if is_leader(u) else (False, None, 'Không có quyền')
-        return (True, d, '') if can_review(u) else (False, None, 'Chỉ người được duyệt mới được đánh giá khoa')
+        if can_review(u):
+            return True, d, ''
+        # V31: người nhận thông báo (trưởng khoa, ĐD trưởng, cá nhân vi phạm) chỉ được XÁC NHẬN đã nhận / đã khắc phục
+        me = norm_code(u['code'])
+        if existing and me in {norm_code((x or {}).get('code')) for x in (existing.get('recipients') or [])}:
+            mine = ((d.get('acks') or {}) if isinstance(d.get('acks'), dict) else {}).get(me)
+            out = dict(existing)
+            acks = dict(existing.get('acks') or {})
+            if isinstance(mine, dict):
+                acks[me] = {'status': 'fixed' if mine.get('status') == 'fixed' else 'seen',
+                            'note': clean_text(str(mine.get('note') or ''))[:500],
+                            'name': clean_text(str(u.get('name') or ''))[:80],
+                            'at': (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).strftime('%Y-%m-%d %H:%M')}
+            out['acks'] = acks
+            return True, out, ''
+        return False, None, 'Chỉ người được duyệt mới được đánh giá khoa'
 
     if c == 'admin_messages':
         if is_delete:
@@ -903,6 +929,11 @@ def view_for(u, result):
         d = r.get('d')
         if r['c'] == 'admin_messages' and d is not None and not _can_see_message(u, d):
             continue
+        # V31: kết quả đánh giá khoa (có tên cá nhân vi phạm): Ban 5S / lãnh đạo, người trong khoa đó, người nhận thông báo
+        if r['c'] == 'department_evaluations' and isinstance(d, dict) and not see_all and not can_review(u):
+            rec_codes = {norm_code((x or {}).get('code')) for x in (d.get('recipients') or [])}
+            if not (same_dept(d.get('dept_id'), u.get('department_id')) or me in rec_codes):
+                continue
         if not see_all and r['c'] in ('rooms_schedule', 'audits') and isinstance(d, dict):
             mine = norm_code(d.get('sender_code')) == me or \
                 norm_code(((d.get('post_shift_5s') or {}) if r['c'] == 'rooms_schedule' else {}).get('submitted_by_code')) == me

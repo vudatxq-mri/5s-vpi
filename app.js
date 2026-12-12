@@ -420,11 +420,11 @@ class App5S {
     } catch (e) {}
 
     // CẤU HÌNH KHUNG GIỜ CA LÀM VIỆC TÙY CHỈNH (V13)
+    // V31: bỏ ca đêm; 2 khối (chuyên môn / hành chính) × 2 ca (sáng / chiều) - chuẩn hóa ở getShiftConfig() (app-v31.js)
     if (!this.data.shift_config) {
       this.data.shift_config = {
         morning: { name: 'Ca sáng', start: '07:00', end: '11:30' },
-        afternoon: { name: 'Ca chiều', start: '13:30', end: '17:00' },
-        night: { name: 'Ca đêm', start: '17:00', end: '07:00' }
+        afternoon: { name: 'Ca chiều', start: '13:30', end: '17:00' }
       };
     }
 
@@ -589,9 +589,7 @@ class App5S {
           google_sheet_status: 'restricted',
           shifts: [
             { id: 'morning', name: 'Ca sáng', time_range: '07:00 - 11:30', end_time: '11:30' },
-            { id: 'afternoon', name: 'Ca chiều', time_range: '13:30 - 17:00', end_time: '17:00' },
-            { id: 'night', name: 'Ca trực đêm', time_range: '17:00 - 07:00', end_time: '07:00' },
-            { id: 'all_day', name: 'Trực 24/24', time_range: '07:00 - 07:00', end_time: '07:00' }
+            { id: 'afternoon', name: 'Ca chiều', time_range: '13:30 - 17:00', end_time: '17:00' }
           ],
           rooms_schedule: []
         };
@@ -819,7 +817,7 @@ class App5S {
         localStorage.setItem('vpi_5s_saved_auth', JSON.stringify(savedAuth));
       }
     } catch (e) {}
-    const CURRENT_VERSION = 'v30_20261210';
+    const CURRENT_VERSION = 'v31_20261212';
     try {
       const savedVer = localStorage.getItem('vpi_5s_app_version');
       if (savedVer !== CURRENT_VERSION) {
@@ -827,7 +825,7 @@ class App5S {
         if ('caches' in window) {
           caches.keys().then(keys => {
             keys.forEach(k => {
-              if (k !== 'vpi-5s-cache-v30_20261210') caches.delete(k);
+              if (k !== 'vpi-5s-cache-v31_20261212') caches.delete(k);
             });
           });
         }
@@ -1312,6 +1310,7 @@ class App5S {
 
   setHistoryDate(dateStr) {
     this.historySelectedDate = dateStr;
+    this.historyPickedOn = this.getTodayDateString();   // V31: chọn ngày khác chỉ giữ trong ngày hôm nay
     this.render(true);
   }
 
@@ -1595,7 +1594,7 @@ class App5S {
           </label>
           <div class="rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 relative group bg-black/5">
             ${audit.after_photo ? `
-              <img src="${audit.after_photo}" class="w-full h-52 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
+              <img loading="lazy" decoding="async" src="${audit.after_photo}" class="w-full h-52 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
             ` : `
               <div class="h-44 flex items-center justify-center text-xs text-slate-400">Không có ảnh đính kèm</div>
             `}
@@ -1879,22 +1878,35 @@ class App5S {
   // =========================================================================
   // TÍNH NĂNG V7: LỊCH LÀM VIỆC TUẦN, PHÂN CÔNG ĐA NHÂN SỰ & TRẠNG THÁI BUỒNG PHÒNG 5S
   // =========================================================================
-  getScheduleStatistics() {
-    const schedules = this.data.schedules || { rooms_schedule: [] };
-    const roomSchedules = schedules.rooms_schedule || [];
-    const totalRooms = (this.data.rooms || []).length || 75;
+  // V31 FIX: trước đây đếm bản ghi của MỌI ngày (VD 145 lượt "làm việc" / 58 phòng => "Nghỉ -87", tỷ lệ 250%)
+  // và lệch với bộ lọc danh sách (chọn "Chờ duyệt (31)" nhưng danh sách 0). Nay: đúng 1 ngày đang chọn,
+  // mỗi khu vực 1 dòng, cùng phạm vi khoa/phòng với danh sách bên dưới.
+  getScheduleStatistics(opts = {}) {
+    const date = opts.date || (this.scheduleState && this.scheduleState.selectedDate) || this.getTodayDateString();
+    let rooms = (this.data.rooms || []).slice();
+    const userDeptId = this.getUserDepartmentId();
+    if (!this.canViewAllHospitalRooms() && userDeptId) {
+      rooms = rooms.filter(r => String(r.department_id) === String(userDeptId));
+    } else if (!opts.allDepts && this.scheduleState && this.scheduleState.selectedDept && this.scheduleState.selectedDept !== 'all') {
+      rooms = rooms.filter(r => String(r.department_id) === String(this.scheduleState.selectedDept));
+    }
+    const byRoom = new Map();
+    ((this.data.schedules && this.data.schedules.rooms_schedule) || []).forEach(rs => {
+      if (rs && rs.date === date) byRoom.set(String(rs.room_id), rs);
+    });
+    const roomSchedules = rooms.map(r => byRoom.get(String(r.id)) || { room_id: r.id, department_id: r.department_id, date, is_working: true, post_shift_5s: null });
+    const totalRooms = rooms.length;
 
-    const working = roomSchedules.filter(rs => rs.is_working);
-    const idle = roomSchedules.filter(rs => !rs.is_working);
-
+    const working = roomSchedules.filter(rs => rs.is_working !== false);
     const workingCount = working.length;
     const idleCount = totalRooms - workingCount;
-    const workingRate = Math.round((workingCount / totalRooms) * 100);
+    const workingRate = totalRooms ? Math.round((workingCount / totalRooms) * 100) : 0;
 
     // V29: chỉ tính đã thực hiện khi ảnh đã lên máy chủ thành công
     const completed5s = working.filter(rs => this.isShiftDone(rs));
-    const overdue5s = working.filter(rs => rs.post_shift_5s && rs.post_shift_5s.status === 'overdue');
-    const pending5s = working.filter(rs => !rs.post_shift_5s || rs.post_shift_5s.status === 'pending');
+    // "Chờ nộp 5S": khu vực làm việc trong ngày chưa có ảnh 5S được ghi nhận (khớp bộ lọc "Quá hạn / Chờ nộp")
+    const overdue5s = working.filter(rs => !this.isShiftDone(rs));
+    const pending5s = overdue5s;
 
     // Thống kê ảnh 5S kết thúc ca bàn giao (V8)
     const allSubmittedPhotos = roomSchedules.filter(rs => this.hasShiftPhoto(rs.post_shift_5s));
@@ -2089,7 +2101,13 @@ class App5S {
 
   setScheduleStatusFilter(status) {
     this.scheduleState.selectedStatusFilter = status;
+    if (this.activeTab !== 'schedule') this.activeTab = 'schedule';
     this.render();
+    // V31: chọn một ô thống kê => cuộn tới danh sách các vị trí tương ứng
+    setTimeout(() => {
+      const el = document.getElementById('schedule-room-list');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   }
 
   setScheduleDeptFilter(deptId) {
@@ -3358,7 +3376,7 @@ Trân trọng cảm ơn!`);
     if (photoUrl) {
       return `
         <div class="relative group rounded-2xl overflow-hidden border-2 border-emerald-500 shadow-sm bg-slate-900">
-          <div class="w-full bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center p-1"><img src="${photoUrl}" class="w-full h-auto max-h-72 object-contain rounded-lg cursor-pointer" onclick="app5s.viewLargePhoto('${photoUrl}', 'Ảnh 5S vừa chụp')"></div>
+          <div class="w-full bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center p-1"><img loading="lazy" decoding="async" src="${photoUrl}" class="w-full h-auto max-h-72 object-contain rounded-lg cursor-pointer" onclick="app5s.viewLargePhoto('${photoUrl}', 'Ảnh 5S vừa chụp')"></div>
           <div class="absolute top-2 right-2 flex items-center space-x-1.5">
             <button type="button" onclick="app5s.triggerCameraCapture()" title="Chụp lại bằng camera" class="px-2 py-1 bg-white/95 hover:bg-white text-slate-800 rounded-xl shadow text-xs font-bold flex items-center space-x-1">
               <i data-lucide="camera" class="w-3.5 h-3.5 text-emerald-600"></i>
@@ -3406,7 +3424,8 @@ Trân trọng cảm ơn!`);
     const height = canvas.height;
     const scale = Math.max(0.65, Math.min(width, height) / 800);
 
-    const now = new Date();
+    // V31: đóng dấu theo GIỜ CHUẨN (giờ máy chủ), không phụ thuộc đồng hồ điện thoại bị chỉnh sai
+    const now = this.nowServer ? this.nowServer() : new Date();
     const pad = (n) => String(n).padStart(2, '0');
     const dateStr = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
     const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
@@ -3924,7 +3943,8 @@ Trân trọng cảm ơn!`);
       room_id: roomId,
       audit_date: this.getTodayDateString(),
       audit_time: currentTime,
-      shift: rs.shift_id === 'morning' ? 'Ca sáng (07:00 - 11:30)' : (rs.shift_id === 'afternoon' ? 'Ca chiều (13:30 - 17:00)' : 'Ca trực đêm'),
+      // V31: ca theo giờ thực tế và khối của khoa (chuyên môn / hành chính); không còn ca đêm
+      shift: this.currentShiftLabel ? this.currentShiftLabel(room.department_id) : (rs.shift_id === 'afternoon' ? 'Ca chiều' : 'Ca sáng'),
       inspector_name: user.name,
       inspector_role: user.title || user.role_title || 'Cán bộ 5S',
       sender_name: assignedNames,
@@ -4179,17 +4199,15 @@ Trân trọng cảm ơn!`);
     }
     const currentDayObj = days.find(d => d.id === this.scheduleState.selectedDay) || days.find(d => d.fullDate === this.scheduleState.selectedDate) || days[0];
 
-    const sc = this.data.shift_config || {
+    const sc = this.getShiftConfig ? this.getShiftConfig() : (this.data.shift_config || {
       morning: { name: 'Ca sáng', start: '07:00', end: '11:30' },
-      afternoon: { name: 'Ca chiều', start: '13:30', end: '17:00' },
-      night: { name: 'Ca đêm', start: '17:00', end: '07:00' }
-    };
+      afternoon: { name: 'Ca chiều', start: '13:30', end: '17:00' }
+    });
 
     const shifts = [
       { id: 'all', name: 'Tất cả ca' },
       { id: 'morning', name: `${sc.morning.name} (${sc.morning.start} - ${sc.morning.end})` },
-      { id: 'afternoon', name: `${sc.afternoon.name} (${sc.afternoon.start} - ${sc.afternoon.end})` },
-      { id: 'night', name: `${sc.night.name} (${sc.night.start} - ${sc.night.end})` }
+      { id: 'afternoon', name: `${sc.afternoon.name} (${sc.afternoon.start} - ${sc.afternoon.end})` }
     ];
 
     // Lọc danh sách phòng theo bộ lọc
@@ -4403,103 +4421,7 @@ Trân trọng cảm ơn!`);
             </div>
 
             <!-- 3 Khung giờ Ca Sáng - Chiều - Đêm hiển thị trực tiếp -->
-            ${(() => {
-              const nowVn = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }));
-              const curTimeVal = nowVn.getHours() * 60 + nowVn.getMinutes();
-              const parseMin = (str) => {
-                if (!str) return 0;
-                const [h, m] = str.split(':').map(Number);
-                return (h || 0) * 60 + (m || 0);
-              };
-              const mStart = parseMin(sc.morning?.start || '07:00');
-              const mEnd = parseMin(sc.morning?.end || '11:30');
-              const aStart = parseMin(sc.afternoon?.start || '13:30');
-              const aEnd = parseMin(sc.afternoon?.end || '17:00');
-
-              let activeShiftKey = 'night';
-              if (curTimeVal >= mStart && curTimeVal < mEnd) {
-                activeShiftKey = 'morning';
-              } else if (curTimeVal >= aStart && curTimeVal < aEnd) {
-                activeShiftKey = 'afternoon';
-              } else if (curTimeVal >= mEnd && curTimeVal < aStart) {
-                activeShiftKey = 'noon_break';
-              } else {
-                activeShiftKey = 'night';
-              }
-
-              return `
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <!-- Ca Sáng -->
-                  <div class="p-2.5 rounded-2xl border transition ${activeShiftKey === 'morning' ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 ring-2 ring-amber-400/50' : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700'}">
-                    <div class="flex items-center justify-between mb-1">
-                      <span class="text-[11px] font-black text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
-                        <span>☀️</span>
-                        <span>${sc.morning?.name || 'Ca Sáng'}</span>
-                      </span>
-                      ${activeShiftKey === 'morning' ? `
-                        <span class="px-1.5 py-0.2 rounded-full text-[8px] font-bold bg-amber-500 text-white animate-pulse">
-                          Đang diễn ra
-                        </span>
-                      ` : `
-                        <span class="text-[9px] text-slate-400 font-medium">Ca 1</span>
-                      `}
-                    </div>
-                    <div class="text-base font-black text-amber-700 dark:text-amber-300 font-mono tracking-tight">
-                      ${sc.morning?.start || '07:00'} – ${sc.morning?.end || '11:30'}
-                    </div>
-                    <div class="text-[9.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Kiểm tra 5S đầu ca & bàn giao trưa
-                    </div>
-                  </div>
-
-                  <!-- Ca Chiều -->
-                  <div class="p-2.5 rounded-2xl border transition ${activeShiftKey === 'afternoon' ? 'bg-cyan-50/90 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-700 ring-2 ring-cyan-400/50' : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700'}">
-                    <div class="flex items-center justify-between mb-1">
-                      <span class="text-[11px] font-black text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
-                        <span>🌤️</span>
-                        <span>${sc.afternoon?.name || 'Ca Chiều'}</span>
-                      </span>
-                      ${activeShiftKey === 'afternoon' ? `
-                        <span class="px-1.5 py-0.2 rounded-full text-[8px] font-bold bg-cyan-600 text-white animate-pulse">
-                          Đang diễn ra
-                        </span>
-                      ` : `
-                        <span class="text-[9px] text-slate-400 font-medium">Ca 2</span>
-                      `}
-                    </div>
-                    <div class="text-base font-black text-cyan-700 dark:text-cyan-300 font-mono tracking-tight">
-                      ${sc.afternoon?.start || '13:30'} – ${sc.afternoon?.end || '17:00'}
-                    </div>
-                    <div class="text-[9.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Bàn giao 5S hết giờ hành chính
-                    </div>
-                  </div>
-
-                  <!-- Ca Đêm -->
-                  <div class="p-2.5 rounded-2xl border transition ${activeShiftKey === 'night' ? 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-700 ring-2 ring-indigo-400/50' : 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-slate-700'}">
-                    <div class="flex items-center justify-between mb-1">
-                      <span class="text-[11px] font-black text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
-                        <span>🌙</span>
-                        <span>${sc.night?.name || 'Ca Đêm (Trực)'}</span>
-                      </span>
-                      ${activeShiftKey === 'night' ? `
-                        <span class="px-1.5 py-0.2 rounded-full text-[8px] font-bold bg-indigo-600 text-white animate-pulse">
-                          Đang trực ca
-                        </span>
-                      ` : `
-                        <span class="text-[9px] text-slate-400 font-medium">Ca 3</span>
-                      `}
-                    </div>
-                    <div class="text-base font-black text-indigo-700 dark:text-indigo-300 font-mono tracking-tight">
-                      ${sc.night?.start || '17:00'} – ${sc.night?.end || '07:00'}
-                    </div>
-                    <div class="text-[9.5px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      Duy trì 5S cấp cứu & bàn giao sáng hôm sau
-                    </div>
-                  </div>
-                </div>
-              `;
-            })()}
+            ${this.renderShiftBlocksHtml()}
           </div>
         </div>
 
@@ -4666,7 +4588,7 @@ Trân trọng cảm ơn!`);
             <div class="grid grid-cols-4 gap-1">
               <button onclick="app5s.setScheduleStatusFilter('all')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
                 statusFilter === 'all' ? 'bg-slate-800 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 border border-slate-200 dark:border-slate-700'
-              }">Tất cả (${rooms.length})</button>
+              }">Tất cả (${stats.totalRooms})</button>
 
               <button onclick="app5s.setScheduleStatusFilter('working')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
                 statusFilter === 'working' ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-800 text-emerald-700 border border-emerald-200'
@@ -4678,7 +4600,7 @@ Trân trọng cảm ơn!`);
 
               <button onclick="app5s.setScheduleStatusFilter('pending_5s')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
                 statusFilter === 'pending_5s' ? 'bg-amber-600 text-white' : 'bg-white dark:bg-slate-800 text-amber-700 border border-amber-200'
-              }">🟠 Quá hạn (${stats.overdueCount})</button>
+              }">🟠 Chưa nộp (${stats.overdueCount})</button>
             </div>
 
             <!-- HÀNG 2: BỘ LỌC KIỂM DUYỆT ẢNH 5S HẾT CA (V8) -->
@@ -4703,7 +4625,7 @@ Trân trọng cảm ơn!`);
         </div>
 
         <!-- DANH SÁCH CÁC VỊ TRÍ LÀM VIỆC & PHÂN CÔNG NHÂN SỰ -->
-        <div class="space-y-3">
+        <div id="schedule-room-list" class="space-y-3 scroll-mt-4">
           <div class="flex items-center justify-between text-xs text-slate-500">
             <span>Hiển thị: <strong>${filteredRooms.length} vị trí làm việc</strong></span>
             <span class="text-[10px] text-indigo-600 font-bold">Chạm công tắc để đổi trạng thái phòng</span>
@@ -4822,7 +4744,7 @@ Trân trọng cảm ơn!`);
                         
                         <div class="grid grid-cols-3 gap-2 items-center">
                           <div class="col-span-1 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 h-20 bg-slate-100 dark:bg-slate-900">
-                            <img src="${s5.photo}" class="w-full h-full object-cover cursor-pointer hover:opacity-90 transition" onclick="app5s.viewLargePhoto('${s5.photo}', '${r.name}', ${r.department_id})">
+                            <img loading="lazy" decoding="async" src="${s5.photo}" class="w-full h-full object-cover cursor-pointer hover:opacity-90 transition" onclick="app5s.viewLargePhoto('${s5.photo}', '${r.name}', ${r.department_id})">
                           </div>
                           <div class="col-span-2 text-xs space-y-1">
                             <div class="text-[11px] text-slate-600 dark:text-slate-300 italic line-clamp-2">"${s5.notes || 'Đã làm sạch sẽ, sắp xếp ngăn nắp.'}"</div>
@@ -4910,7 +4832,7 @@ Trân trọng cảm ơn!`);
             <div class="flex items-center space-x-2.5 min-w-0">
               <div class="w-10 h-10 rounded-2xl overflow-hidden ring-2 ring-emerald-200 dark:ring-emerald-800 bg-gradient-to-tr from-emerald-600 via-teal-600 to-indigo-600 text-white font-bold flex items-center justify-center text-sm shadow-xs shrink-0">
                 ${user && (user.avatar || (this.data.userProfiles && this.data.userProfiles[user.code]?.avatar)) ? `
-                  <img src="${user.avatar || this.data.userProfiles[user.code].avatar}" class="w-full h-full object-cover">
+                  <img loading="lazy" decoding="async" src="${user.avatar || this.data.userProfiles[user.code].avatar}" class="w-full h-full object-cover">
                 ` : `
                   <span>${initial}</span>
                 `}
@@ -4987,7 +4909,7 @@ Trân trọng cảm ơn!`);
           <div style="position:relative;z-index:10;display:flex;align-items:center;gap:12px;flex-wrap:nowrap;width:100%">
             <!-- Khung Logo Bệnh viện bo tròn, đổ bóng, viền sáng (Cố định 50px x 50px trên mọi thiết bị) -->
             <div style="width:50px;height:50px;min-width:50px;max-width:50px;flex:0 0 50px;border-radius:12px;background:#ffffff;padding:4px;display:flex;align-items:center;justify-content:center;border:2px solid rgba(110,231,183,0.8);box-shadow:0 2px 6px rgba(0,0,0,0.15);overflow:hidden;box-sizing:border-box">
-              <img src="data:image/jpeg;base64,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" alt="Logo Bệnh viện VPI" style="width:100%;height:100%;max-width:42px;max-height:42px;object-fit:contain;display:block">
+              <img loading="lazy" decoding="async" src="data:image/jpeg;base64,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" alt="Logo Bệnh viện VPI" style="width:100%;height:100%;max-width:42px;max-height:42px;object-fit:contain;display:block">
             </div>
             <!-- Tên Viện & Slogan 5S -->
             <div style="flex:1;min-width:0;overflow:hidden;display:flex;flex-direction:column;gap:4px">
@@ -5178,7 +5100,7 @@ Trân trọng cảm ơn!`);
                   return `
                     <div class="bg-white dark:bg-slate-800 p-2 rounded-xl border border-amber-200 dark:border-amber-800 flex items-center justify-between text-xs">
                       <div class="flex items-center space-x-2">
-                        ${a.after_photo ? `<img src="${a.after_photo}" class="w-10 h-10 object-cover rounded-lg shrink-0">` : ''}
+                        ${a.after_photo ? `<img loading="lazy" decoding="async" src="${a.after_photo}" class="w-10 h-10 object-cover rounded-lg shrink-0">` : ''}
                         <div>
                           <div class="font-bold text-slate-800 dark:text-slate-100">${d.name}</div>
                           <div class="text-[10px] text-slate-400">${r.name} • ${a.audit_time}</div>
@@ -5245,7 +5167,7 @@ Trân trọng cảm ơn!`);
 
         <!-- WIDGET THỐNG KÊ TRẠNG THÁI HOẠT ĐỘNG BUỒNG PHÒNG HÔM NAY -->
         ${(() => {
-          const schedStats = this.getScheduleStatistics();
+          const schedStats = this.getScheduleStatistics({ date: this.getTodayDateString(), allDepts: true });
           return `
             <div class="bg-white dark:bg-slate-800 rounded-3xl p-4 border border-slate-200/90 dark:border-slate-700 shadow-sm space-y-3">
               <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-700/60 pb-2.5">
@@ -5476,7 +5398,6 @@ Trân trọng cảm ơn!`);
                 <div class="flex items-center space-x-1">
                   <button type="button" onclick="app5s.setAuditShiftPreset('morning')" title="07:00 - 11:30" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${this.newAuditState.shiftType === 'morning' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50'} transition">Sáng</button>
                   <button type="button" onclick="app5s.setAuditShiftPreset('afternoon')" title="13:30 - 17:00" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${this.newAuditState.shiftType === 'afternoon' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50'} transition">Chiều</button>
-                  <button type="button" onclick="app5s.setAuditShiftPreset('night')" title="17:00 - 07:00" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${this.newAuditState.shiftType === 'night' ? 'bg-emerald-600 text-white shadow-xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50'} transition">Đêm</button>
                   <button type="button" onclick="app5s.setAuditShiftPreset('emergency')" title="Lấy giờ hiện tại đến +2 tiếng" class="px-2 py-0.5 rounded-lg text-[10px] font-bold ${this.newAuditState.shiftType === 'emergency' ? 'bg-amber-600 text-white shadow-xs' : 'bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200'} transition">⚡ Đột xuất</button>
                 </div>
               </div>
@@ -5555,7 +5476,7 @@ Trân trọng cảm ơn!`);
             <div id="after-photo-preview" class="relative border-2 border-dashed border-emerald-300 dark:border-emerald-700/80 rounded-2xl p-3 text-center bg-emerald-50/40 dark:bg-emerald-950/20 transition">
               ${this.newAuditState.afterPhoto ? `
                 <div class="relative group rounded-xl overflow-hidden border border-emerald-500 shadow-xs">
-                  <div class="w-full bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center p-1"><img src="${this.newAuditState.afterPhoto}" class="w-full h-auto max-h-72 object-contain rounded-lg shadow-xs"></div>
+                  <div class="w-full bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center p-1"><img loading="lazy" decoding="async" src="${this.newAuditState.afterPhoto}" class="w-full h-auto max-h-72 object-contain rounded-lg shadow-xs"></div>
                   <div class="absolute top-2 right-2 flex items-center space-x-1.5">
                     <button type="button" onclick="app5s.openLiveCameraModal({ target: 'audit' })" class="px-2 py-1 bg-white/95 text-slate-800 rounded-lg shadow text-xs font-bold flex items-center space-x-1">
                       <i data-lucide="camera" class="w-3.5 h-3.5 text-emerald-600"></i>
@@ -6761,7 +6682,8 @@ Trân trọng cảm ơn!`);
     const audits = this.data.audits || [];
     const depts = this.getSortedDepartments();
     const rooms = this.data.rooms || [];
-    const targetDate = this.historySelectedDate || this.getTodayDateString();
+    // V31: mặc định luôn là HÔM NAY (sang ngày mới tự chuyển sang ngày mới để nhận ảnh mới)
+    const targetDate = this.getHistoryDate ? this.getHistoryDate() : (this.historySelectedDate || this.getTodayDateString());
     let targetDept = this.historyDeptFilter || 'all';
     // V20.1: Tự động khóa khoa phòng trong tab Lịch Sử đối với tài khoản cá nhân
     const isSup = this.isUserManagerOrSupervisor();
@@ -6772,9 +6694,10 @@ Trân trọng cảm ơn!`);
     }
 
     // Lọc theo ngày
-    let dateAudits = audits.filter(a => a.audit_date === targetDate);
+    // V31: mọi ảnh 5S đã gửi của ĐÚNG ngày đang xem (mỗi khu vực 1 thẻ, kèm số lần nộp), giờ theo máy chủ
+    let dateAudits = this.buildHistoryDay ? this.buildHistoryDay(targetDate) : audits.filter(a => a.audit_date === targetDate);
     // Nếu chưa có audit ngày này mà có trong schedules room post_shift_5s, đồng bộ vào
-    if (targetDate === this.getTodayDateString()) {
+    if (!this.buildHistoryDay && targetDate === this.getTodayDateString()) {
       const roomSchedules = (this.data.schedules && this.data.schedules.rooms_schedule) || [];
       roomSchedules.forEach(rs => {
         if (this.hasShiftPhoto(rs.post_shift_5s)) {
@@ -6849,7 +6772,7 @@ Trân trọng cảm ơn!`);
             <div>
               <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">🏢 Lọc Khoa/Phòng:</label>
               <select onchange="app5s.setHistoryDeptFilter(this.value)" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2 font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-emerald-500">
-                <option value="all" ${targetDept === 'all' ? 'selected' : ''}>Toàn viện (20 khoa)</option>
+                <option value="all" ${targetDept === 'all' ? 'selected' : ''}>Toàn viện (${depts.length} khoa/phòng)</option>
                 ${depts.map(d => `<option value="${d.id}" ${targetDept == d.id ? 'selected' : ''}>#${d.order} ${d.name}</option>`).join('')}
               </select>
             </div>
@@ -6918,8 +6841,9 @@ Trân trọng cảm ơn!`);
                       <span class="text-[9px] font-mono px-1.5 py-0.2 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded font-bold">${a.audit_code}</span>
                     </div>
                     <div class="text-[10px] text-slate-500 mt-0.5">
-                      <strong>${dept.name}</strong> • ${a.audit_date} lúc ${a.audit_time} (${a.shift || 'Ca trực'})
+                      <strong>${dept.name}</strong> • ${a.audit_date} lúc ${a.audit_time} (${a.shift || 'Ca trực'})${a.submit_count > 1 ? ` • Nộp ${a.submit_count} lần` : ''}
                     </div>
+                    ${a.time_note ? `<div class="text-[10px] mt-0.5 ${a.time_warn ? 'text-amber-700 dark:text-amber-400 font-bold' : 'text-slate-400'}">${a.time_note}</div>` : ''}
                   </div>
 
                   <div class="text-right">
@@ -6944,8 +6868,8 @@ Trân trọng cảm ơn!`);
 
                 <!-- ẢNH MINH CHỨNG 5S -->
                 ${a.after_photo ? `
-                  <div onclick="app5s.openReviewShiftPhotoModal(${a.room_id})" class="cursor-pointer relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 group bg-black/5 hover:border-emerald-400 transition">
-                    <img src="${a.after_photo}" class="w-full h-44 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
+                  <div onclick="app5s.openReviewForDate(${a.room_id}, '${a.audit_date}')" class="cursor-pointer relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 group bg-black/5 hover:border-emerald-400 transition">
+                    <img loading="lazy" decoding="async" src="${a.after_photo}" class="w-full h-44 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
                     <div class="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition flex items-center justify-center opacity-0 group-hover:opacity-100">
                       <span class="bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow-lg flex items-center space-x-1">
                         <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
@@ -6956,7 +6880,9 @@ Trân trọng cảm ơn!`);
                       Ảnh chụp sau 5S
                     </span>
                   </div>
-                ` : ''}
+                ` : (a.photo_hidden ? `
+                  <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-dashed border-slate-300 dark:border-slate-600 text-[11px] text-slate-500 text-center">🔒 Đã nộp ảnh 5S – ảnh của khoa/phòng khác, bạn không được phân quyền xem</div>
+                ` : '')}
 
                 <!-- GHI CHÚ BUỒNG PHÒNG -->
                 <div class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed italic bg-slate-50 dark:bg-slate-900/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800">
@@ -7013,7 +6939,7 @@ Trân trọng cảm ơn!`);
                     Người chụp gửi: <strong>${a.sender_name || a.inspector_name || 'Nhân viên khoa'}</strong> (${a.sender_role || 'Điều dưỡng'})
                   </div>
 
-                  <button onclick="app5s.openReviewShiftPhotoModal(${a.room_id})" class="px-3 py-1.5 rounded-xl font-bold text-xs transition flex items-center space-x-1 ${
+                  <button onclick="app5s.openReviewForDate(${a.room_id}, '${a.audit_date}')" class="px-3 py-1.5 rounded-xl font-bold text-xs transition flex items-center space-x-1 ${
                     isPending && canAudit
                       ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
                       : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
@@ -8388,7 +8314,7 @@ Trân trọng cảm ơn!`);
           <!-- Logo & Tiêu đề -->
           <div class="text-center space-y-2">
             <div class="w-16 h-16 rounded-2xl bg-white dark:bg-slate-700 shadow-md border border-slate-100 dark:border-slate-600 p-2 mx-auto flex items-center justify-center">
-              <img src="logo-5s-vpi.png" alt="Logo 5S VPI" class="w-full h-full object-contain">
+              <img loading="lazy" decoding="async" src="logo-5s-vpi.png" alt="Logo 5S VPI" class="w-full h-full object-contain">
             </div>
             <div>
               <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">BỆNH VIỆN VĨNH PHÚC VPI</span>
@@ -9276,7 +9202,7 @@ Trân trọng cảm ơn!`);
           </div>
         </div>
         <div class="rounded-xl overflow-hidden bg-black/90 flex items-center justify-center p-1">
-          <img src="${photoUrl}" class="max-h-[72vh] w-auto max-w-full rounded-lg object-contain">
+          <img loading="lazy" decoding="async" src="${photoUrl}" class="max-h-[72vh] w-auto max-w-full rounded-lg object-contain">
         </div>
         <div class="flex items-center justify-between pt-1 text-[11px] text-slate-500">
           <span>🛡️ Ảnh đã đóng dấu số Watermark 5S VPI</span>
@@ -9295,15 +9221,17 @@ Trân trọng cảm ơn!`);
     const room = (this.data.rooms || []).find(r => r.id == roomId);
     if (!room) return;
     const dept = (this.data.departments || []).find(d => d.id == room.department_id) || { name: 'Khoa' };
-    const rs = this.getRoomSchedule(roomId);
+    // V31: xem / chấm đúng NGÀY của ảnh (mở từ Lịch sử ngày cũ không còn lấy nhầm ngày đang chọn ở lịch)
+    const reviewDate = this.reviewDate || null;
+    const rs = this.getRoomSchedule(roomId, reviewDate);
     const s5 = rs.post_shift_5s || {};
     const staffNames = (rs.staff_assigned || []).map(s => s.name).join(', ') || s5.submitted_by || 'Cán bộ ca trực';
-    const photo = s5.photo || (this.data.audits || []).find(a => a.room_id == roomId)?.after_photo || '';
+    const photo = s5.photo || (this.data.audits || []).find(a => a.room_id == roomId && (!reviewDate || a.audit_date === reviewDate))?.after_photo || '';
 
     // V29: chỉ người được giao khu vực này mới thấy khối duyệt
     const canAudit = this.canReviewRoom(roomId);
     this.currentEvaluationAuditId = auditId || s5.audit_id || null;
-    const existingAudit = (this.data.audits || []).find(a => (auditId && a.id == auditId) || (a.room_id == roomId && (!a.audit_date || a.audit_date === this.getTodayDateString())));
+    const existingAudit = (this.data.audits || []).find(a => (auditId && a.id == auditId) || (a.room_id == roomId && (!a.audit_date || a.audit_date === (reviewDate || this.getTodayDateString()))));
     if (existingAudit) {
       if (!s5.photo && existingAudit.after_photo) s5.photo = existingAudit.after_photo;
       if (!s5.notes && existingAudit.notes) s5.notes = existingAudit.notes;
@@ -9371,7 +9299,7 @@ Trân trọng cảm ơn!`);
           </div>
           <div class="rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 relative">
             ${photo ? `
-              <img src="${photo}" class="w-full h-56 object-cover rounded-xl cursor-pointer hover:opacity-95 transition" onclick="app5s.viewLargePhoto('${photo}', '${room.name}')">
+              <img loading="lazy" decoding="async" src="${photo}" class="w-full h-56 object-cover rounded-xl cursor-pointer hover:opacity-95 transition" onclick="app5s.viewLargePhoto('${photo}', '${room.name}')">
             ` : `
               <div class="h-44 flex flex-col items-center justify-center text-xs text-slate-400 space-y-1">
                 <i data-lucide="image-off" class="w-8 h-8 text-slate-300"></i>
@@ -9489,12 +9417,13 @@ Trân trọng cảm ơn!`);
         : '🔒 Tài khoản của bạn chỉ được GỬI ảnh 5S, không có quyền DUYỆT ảnh. Liên hệ Admin nếu cần cấp quyền.');
       return;
     }
-    const rsCheck = this.getRoomSchedule(roomId);
+    const reviewDate = this.reviewDate || null;
+    const rsCheck = this.getRoomSchedule(roomId, reviewDate);
     if (!this.isShiftDone(rsCheck)) {
       alert('⚠️ Ảnh của khu vực này chưa được gửi lên máy chủ (hoặc chưa có ảnh). Chưa thể duyệt.');
       return;
     }
-    const rs = this.getRoomSchedule(roomId);
+    const rs = rsCheck;
     const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng' };
     const user = this.getCurrentUser() || { name: 'KTV. Vũ Bá Đạt', code: 'BV-345', title: 'Cán bộ Giám sát 5S' };
     const result = this.currentEvaluationResult; // 'pass' or 'fail'
@@ -9528,7 +9457,7 @@ Trân trọng cảm ơn!`);
       audit = (this.data.audits || []).find(a => a.id == rs.post_shift_5s.audit_id);
     }
     if (!audit) {
-      audit = (this.data.audits || []).find(a => a.room_id == roomId && a.audit_date === this.getTodayDateString());
+      audit = (this.data.audits || []).find(a => a.room_id == roomId && a.audit_date === (reviewDate || this.getTodayDateString()));
     }
 
     if (audit) {
@@ -10094,7 +10023,9 @@ Trân trọng cảm ơn!`);
           }
         }
 
-        if (Array.isArray(offlineData.audits) && offlineData.audits.length > 0) {
+        // V31: đã kết nối máy chủ thì máy chủ là nguồn dữ liệu chuẩn => KHÔNG trộn phiếu cũ trong bộ nhớ máy vào
+        // (tránh gửi lại phiếu đã bị xóa / đã triển khai lại, tránh chậm khi mở App)
+        if (!this.authToken && Array.isArray(offlineData.audits) && offlineData.audits.length > 0) {
           const currentAuditIds = new Set((this.data.audits || []).map(a => a.id));
           offlineData.audits.forEach(a => {
             if (!currentAuditIds.has(a.id)) {
@@ -10109,7 +10040,7 @@ Trân trọng cảm ơn!`);
             }
           });
         }
-        if (offlineData.rooms_schedule) {
+        if (!this.authToken && offlineData.rooms_schedule && !Array.isArray(offlineData.rooms_schedule)) {
           if (!this.data.schedules) this.data.schedules = { rooms_schedule: {} };
           if (!this.data.schedules.rooms_schedule) this.data.schedules.rooms_schedule = {};
           for (const [k, v] of Object.entries(offlineData.rooms_schedule)) {
@@ -10568,8 +10499,10 @@ Trân trọng cảm ơn!`);
     // - Đang thao tác (2 phút gần nhất): 12 giây/lần; mở app nhưng không thao tác: 45 giây/lần; app chạy nền: dừng
     // - Lệch ngẫu nhiên 0–25% để 1000 máy không gọi máy chủ cùng một thời điểm
     // - Máy chủ lỗi: giãn dần tối đa 5 phút
+    // V31: đang thao tác 10 giây; để yên 30 giây (người duyệt / lãnh đạo: 15 giây để thấy ảnh mới gửi lên nhanh)
     const active = this.lastInteractionAt && Date.now() - this.lastInteractionAt < 120000;
-    const base = active ? 12000 : 45000;
+    const watcher = this.canReview5S() || this.isDepartmentManager();
+    const base = active ? 10000 : (watcher ? 15000 : 30000);
     const delay = Math.min(base * Math.pow(2, this.syncFailCount || 0), 300000) * (1 + Math.random() * 0.25);
     this.syncTimer = setTimeout(async () => {
       await this.pullStateFromServer();
