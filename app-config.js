@@ -23,10 +23,13 @@
     departmentName: 'Hội đồng Quản lý Chất lượng & Ban Chỉ đạo 5S Toàn viện',
     adminUnit: 'Phòng Quản lý Chất lượng & Tổ CNTT',
     adminLabel: 'Quản trị viên 5S VPI',
-    supportEmail: 'cntt@benhvienvinhphucvpi.vn',
-    hotline: 'Liên hệ Phòng QLCL / Tổ CNTT',
-    hotlineTel: '', // VD: '02113861100' (để trống nếu chưa công bố số hotline cố định)
+    // Liên hệ hỗ trợ hiển thị ở chân trang, màn hình đăng nhập, Cài đặt (sau bàn giao: đổi sang email / hotline của Bệnh viện)
+    supportEmail: 'vudatxq@gmail.com',
+    hotline: '+84916306115',
+    hotlineTel: '0916306115',
     copyright: 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI',
+    // Dòng ghi công tác giả: "Phát triển bởi ..."
+    developerCredit: 'Vũ Đạt, Bệnh viện Vĩnh Phúc VPI',
 
     // 3. Chức danh / Người ký mặc định trên mẫu In Báo Cáo A4
     officerRoleTitle: 'CÁN BỘ GIÁM SÁT 5S TOÀN VIỆN',

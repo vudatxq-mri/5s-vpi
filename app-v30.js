@@ -20,7 +20,7 @@
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
   const APP_RELEASE = {
-    version: 'V33',
+    version: 'V33b',
     date: '17/12/2026',
     notes: [
       'Tăng cường bảo mật & phân quyền toàn hệ thống: khóa chỉnh sửa tên đăng nhập, chống sửa lịch/ảnh chéo khoa, bảo vệ tài khoản Admin chính và khóa brute-force cho mọi tài khoản.',

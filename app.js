@@ -464,8 +464,8 @@ class App5S {
 
     // V32: Chuẩn hóa thông tin liên hệ Bệnh viện (tránh dùng email cá nhân @gmail.com cũ trong cache trình duyệt)
     const cfg = (typeof window !== 'undefined' && window.VPI_5S_CONFIG) || {};
-    const isPersonalEmail = (s) => /@gmail\.com$/i.test(String(s || '').trim());
-    if (!this.data.hospital.hotline || isPersonalEmail(this.data.hospital.supportEmail)) {
+    // V33c: liên hệ lấy theo app-config.js (không còn tự thay email cá nhân); chỉ điền khi còn trống
+    if (!this.data.hospital.hotline) {
       this.data.hospital.hotline = cfg.hotline || 'Liên hệ Phòng QLCL / Tổ CNTT';
       this.data.hospital.hotlineTel = cfg.hotlineTel || '';
       this.data.hospital.supportEmail = cfg.supportEmail || 'cntt@benhvienvinhphucvpi.vn';
@@ -473,6 +473,13 @@ class App5S {
       this.data.hospital.author = this.data.hospital.adminUnit;
       this.data.hospital.copyright = cfg.copyright || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI';
       this.data.hospital.officer = cfg.officerSigner || 'Đại diện Hội đồng 5S';
+    }
+    // V33c: còn là liên hệ MẶC ĐỊNH của bản V32 => dùng liên hệ trong app-config.js (giữ nguyên giá trị Admin tự nhập)
+    {
+      const DEF_EMAIL = 'cntt@benhvienvinhphucvpi.vn', DEF_HOT = 'Liên hệ Phòng QLCL / Tổ CNTT';
+      const hh = this.data.hospital;
+      if (cfg.supportEmail && cfg.supportEmail !== DEF_EMAIL && hh.supportEmail === DEF_EMAIL) hh.supportEmail = cfg.supportEmail;
+      if (cfg.hotline && cfg.hotline !== DEF_HOT && hh.hotline === DEF_HOT) { hh.hotline = cfg.hotline; hh.hotlineTel = cfg.hotlineTel || ''; }
     }
     if (!this.data.hospital.supportEmail) this.data.hospital.supportEmail = cfg.supportEmail || 'cntt@benhvienvinhphucvpi.vn';
     if (!this.data.hospital.adminUnit) this.data.hospital.adminUnit = cfg.adminUnit || 'Phòng Quản lý Chất lượng & Tổ CNTT';
@@ -871,7 +878,7 @@ class App5S {
         localStorage.setItem('vpi_5s_saved_auth', JSON.stringify(savedAuth));
       }
     } catch (e) {}
-    const CURRENT_VERSION = 'v32b_20261217';
+    const CURRENT_VERSION = 'v33c_20261217';
     try {
       const savedVer = localStorage.getItem('vpi_5s_app_version');
       if (savedVer !== CURRENT_VERSION) {
@@ -879,7 +886,7 @@ class App5S {
         if ('caches' in window) {
           caches.keys().then(keys => {
             keys.forEach(k => {
-              if (k !== 'vpi-5s-cache-v32b_20261217') caches.delete(k);
+              if (k !== 'vpi-5s-cache-v33c_20261217') caches.delete(k);
             });
           });
         }
@@ -1032,7 +1039,7 @@ class App5S {
       if (nameEl) nameEl.innerText = user.name;
       if (roleEl) roleEl.innerText = user.title || user.role_title || user.position || 'Cán bộ 5S';
       if (topUserDisplay) {
-        topUserDisplay.innerHTML = `<span class="text-emerald-400 font-bold">👤 ${user.name}</span> <span class="text-slate-400 font-mono text-[10px]">(${user.code})</span>`;
+        topUserDisplay.innerHTML = `<span class="text-emerald-400 font-bold">👤 ${this.esc(user.name)}</span> <span class="text-slate-400 font-mono text-[10px]">(${this.esc(user.code)})</span>`;
       }
     }
   }
@@ -2624,6 +2631,7 @@ class App5S {
       hotline,
       hotlineHref: telClean ? ('tel:' + telClean) : '',
       copyright: h.copyright || cfg.copyright || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI',
+      developerCredit: cfg.developerCredit || '',
       officerSigner: h.officer || cfg.officerSigner || 'Đại diện Hội đồng 5S',
       directorSigner: h.director || cfg.directorSigner || 'Trưởng Ban Chỉ đạo 5S',
       privacyUrl: cfg.privacyUrl || 'privacy.html',
@@ -3065,11 +3073,11 @@ Trân trọng cảm ơn!`);
         </div>
 
         <div class="text-xs font-black text-slate-700 dark:text-slate-200">
-          <strong class="text-emerald-600 dark:text-emerald-400">${meta.copyright}</strong>
+          ${meta.developerCredit ? `Phát triển bởi <strong class="text-emerald-600 dark:text-emerald-400">${this.esc(meta.developerCredit)}</strong>` : `<strong class="text-emerald-600 dark:text-emerald-400">${meta.copyright}</strong>`}
         </div>
 
         <div class="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-700/60">
-          <a href="mailto:${meta.supportEmail}" class="hover:text-emerald-600 font-semibold flex items-center space-x-1.5 transition">
+          <a href="mailto:${this.esc(meta.supportEmail)}" class="hover:text-emerald-600 font-semibold flex items-center space-x-1.5 transition">
             <i data-lucide="mail" class="w-3.5 h-3.5 text-indigo-500"></i>
             <span>${meta.supportEmail}</span>
           </a>
@@ -7229,7 +7237,7 @@ Trân trọng cảm ơn!`);
           </div>
           <div class="space-y-1.5 text-xs text-slate-200">
             <div>Hệ thống: <strong class="text-white font-bold">${meta.copyright}</strong></div>
-            <div>Đơn vị quản trị: <strong class="text-emerald-300 font-black">${meta.adminUnit}</strong></div>
+            ${meta.developerCredit ? `<div>Phát triển bởi: <strong class="text-white font-bold">${this.esc(meta.developerCredit)}</strong></div>` : ''}
             <div>Email hỗ trợ: <a href="mailto:${meta.supportEmail}" class="text-indigo-300 hover:underline font-mono font-bold">${meta.supportEmail}</a></div>
             <div>Hotline nội bộ: ${meta.hotlineHref ? `<a href="${meta.hotlineHref}" class="text-emerald-300 hover:underline font-mono font-bold">${meta.hotline}</a>` : `<strong class="text-emerald-300">${meta.hotline}</strong>`}</div>
           </div>
@@ -8601,10 +8609,10 @@ Trân trọng cảm ơn!`);
             return `
           <div class="pt-3 border-t border-slate-200 dark:border-slate-700 text-center space-y-1.5">
             <div class="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-              <strong class="text-slate-800 dark:text-slate-200">${meta.copyright}</strong>
+              ${meta.developerCredit ? `Phát triển bởi <strong class="text-slate-800 dark:text-slate-200">${this.esc(meta.developerCredit)}</strong>` : `<strong class="text-slate-800 dark:text-slate-200">${meta.copyright}</strong>`}
             </div>
             <div class="text-[9.5px] text-slate-400">
-              ${meta.adminUnit} • Email: <span class="font-mono text-slate-500">${meta.supportEmail}</span>
+              Hotline: <span class="font-mono text-slate-500">${this.esc(meta.hotline)}</span> • Email: <span class="font-mono text-slate-500">${meta.supportEmail}</span>
             </div>
             <div class="text-[9.5px] text-slate-400 flex items-center justify-center gap-2">
               <a href="${meta.privacyUrl}" target="_blank" rel="noopener" class="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold">Chính sách bảo mật</a>
@@ -8761,18 +8769,26 @@ Trân trọng cảm ơn!`);
 
 
   exportBackupJSON() {
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(this.data, null, 2));
+    if (!this.isAdmin()) {
+      this.showToast('🔒 Chỉ quản trị viên mới được xuất tệp sao lưu dữ liệu hệ thống.');
+      return;
+    }
+    const blob = new Blob([JSON.stringify(this.data, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const dlAnchorElem = document.createElement('a');
-    dlAnchorElem.setAttribute("href", dataStr);
-    dlAnchorElem.setAttribute("download", `5S_VPI_Backup_${new Date().toISOString().slice(0, 10)}.json`);
+    dlAnchorElem.href = url;
+    dlAnchorElem.download = `5S_VPI_Backup_${this.getTodayDateString()}.json`;
+    document.body.appendChild(dlAnchorElem);
     dlAnchorElem.click();
+    dlAnchorElem.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
     this.showToast('Đã xuất file dữ liệu sao lưu thành công!');
   }
 
   showToast(msg) {
     const toast = document.createElement('div');
     toast.className = 'fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900/90 text-white px-4 py-2.5 rounded-2xl text-xs font-bold shadow-xl border border-slate-700 backdrop-blur-md flex items-center space-x-2 animate-bounce';
-    toast.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i><span>${msg}</span>`;
+    toast.innerHTML = `<i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i><span>${this.esc(msg)}</span>`;
     document.body.appendChild(toast);
     if (window.lucide) window.lucide.createIcons();
     setTimeout(() => {
@@ -9409,7 +9425,9 @@ Trân trọng cảm ơn!`);
       document.body.removeChild(a);
       this.showToast(`Đã tải ảnh minh chứng "${filename}" về máy tính!`);
     } catch (e) {
-      window.open(photoUrl, '_blank');
+      if (/^(https:\/\/|data:image\/)/i.test(String(photoUrl || ''))) {
+        window.open(photoUrl, '_blank', 'noopener,noreferrer');
+      }
     }
   }
 

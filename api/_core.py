@@ -604,7 +604,10 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         room_dept = _room_dept(k_room, rooms_cache)
         mgr_here = is_leader(u) or (is_manager(u) and (same_dept(room_dept, u.get('department_id')) or area_in_scope(u, k_room, rooms_cache)))
         rev_here = can_review_room(u, k_room, rooms_cache)
-        staff_here = mgr_here or rev_here or same_dept(room_dept, u.get('department_id')) or area_in_scope(u, k_room, rooms_cache)
+        assigned_here = norm_code(u.get('code')) in {
+            norm_code(x.get('code')) for x in ((existing or {}).get('staff_assigned') or []) if isinstance(x, dict)
+        }
+        staff_here = mgr_here or rev_here or assigned_here or same_dept(room_dept, u.get('department_id')) or area_in_scope(u, k_room, rooms_cache)
 
         if is_delete:
             return (True, None, '') if mgr_here else (False, None, 'Không có quyền xóa lịch khu vực này')
@@ -633,8 +636,14 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             d['post_shift_5s'] = dict(d['post_shift_5s'], thumb='')
         ex_post = (existing or {}).get('post_shift_5s') or None
         in_post = d.get('post_shift_5s') or None
-        # V33: chỉ người có quyền duyệt khu vực mới được xóa ảnh có chủ đích (cleared_by)
-        can_clear = rev_here and bool((in_post or {}).get('cleared_by'))
+        # V33b: cho phép người duyệt khu vực HOẶC chính người vừa nộp ảnh hôm nay (khi ảnh chưa duyệt ĐẠT) xóa ảnh để chụp lại
+        is_own_pending_today = (
+            bool(ex_post and ex_post.get('photo'))
+            and norm_code(ex_post.get('submitted_by_code')) == norm_code(u['code'])
+            and ex_post.get('status') != 'approved'
+            and k_date == vn_today()
+        )
+        can_clear = bool((in_post or {}).get('cleared_by')) and (rev_here or is_own_pending_today)
         if ex_post and ex_post.get('photo') and not (in_post or {}).get('photo') and not can_clear:
             d['post_shift_5s'] = ex_post
         old_post = ex_post
@@ -649,6 +658,8 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             if new_st in REVIEW_STATUSES and new_st != old_st:
                 d['post_shift_5s'] = old_post
             elif old_st == 'approved':
+                if not mgr_here:
+                    return False, None, 'Ảnh đã được duyệt ĐẠT, không thể sửa hoặc xóa'
                 d['post_shift_5s'] = old_post
             elif photo_changed and k_date != vn_today():
                 return False, None, 'Chỉ được nộp ảnh 5S cho ngày hôm nay'
@@ -705,6 +716,9 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         if is_leader(u):
             return True, d, ''
         if existing is None:
+            # V33b: chặn tạo tin mới trùng tiền tố khóa quên mật khẩu hệ thống (FP-*)
+            if k.upper().startswith('FP-'):
+                return False, None, 'Khóa tin nhắn không hợp lệ'
             # Tin mới của CBNV: người gửi do máy chủ ghi nhận, chưa có phản hồi / trạng thái xử lý
             d = dict(d)
             d['sender_code'] = norm_code(u['code'])
@@ -716,7 +730,9 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             return True, d, ''
         if norm_code(existing.get('sender_code')) == norm_code(u['code']):
             d = dict(d)
-            for f in ('reply', 'status', 'reply_date', 'admin_read', 'handle_status', 'handled_by', 'sender_code'):
+            # V33b: bảo toàn nội dung tin gốc & trạng thái xử lý của Admin (chỉ cho nối thêm replies / đánh dấu đã đọc)
+            for f in ('reply', 'status', 'reply_date', 'admin_read', 'handle_status', 'handled_by', 'sender_code',
+                      'title', 'content', 'topic', 'priority', 'date', 'dept_id', 'dept_name', 'sender_name'):
                 if f in existing:
                     d[f] = existing[f]
                 else:
@@ -915,22 +931,29 @@ def admin_reset_password(u, target, msg_id=None):
     staff = get_record('staff', code)
     if not staff:
         raise ApiError(404, 'Không tìm thấy nhân viên %s' % code)
+    # V33b: bảo vệ tài khoản Admin chính & tài khoản Admin khác khỏi bị đặt lại mật khẩu trái phép
+    if code in get_admin_codes():
+        raise ApiError(403, 'Không thể cấp lại mật khẩu của tài khoản Admin chính từ tài khoản khác')
+    if is_admin(staff) and not is_root_admin(u):
+        raise ApiError(403, 'Chỉ Admin chính mới được cấp lại mật khẩu cho tài khoản Admin')
     allowed = is_admin(u) or (is_manager(u) and same_dept(staff.get('department_id'), u.get('department_id'))
-                              and not can_review(staff))
+                              and not can_review(staff) and not is_admin(staff))
     if not allowed:
         raise ApiError(403, 'Chỉ Admin (hoặc lãnh đạo khoa với nhân viên trong khoa) được cấp lại mật khẩu')
     temp = make_temp_password()
     set_password(code, temp, must_change=True, bump=True)
-    # Đánh dấu yêu cầu "Cấp lại mật khẩu" trong hòm thư là đã xử lý (không ghi mật khẩu vào tin nhắn)
+    # Đánh dấu yêu cầu "Cấp lại mật khẩu" trong hòm thư là đã xử lý (chỉ áp dụng cho tin nhắn đúng người nhận code)
     keys = {'FP-' + code}
     if msg_id:
         keys.add(str(msg_id)[:120])
-    now = (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).strftime('%H:%M %d/%m/%Y')
+    now = vn_now_dt().strftime('%H:%M %d/%m/%Y')
     for k in keys:
         if not SAFE_KEY.match(k):
             continue
         m = get_record('admin_messages', k)
         if not m or m.get('status') == 'replied':
+            continue
+        if norm_code(m.get('sender_code')) != code:
             continue
         m = dict(m)
         text = ('Đã cấp lại mật khẩu tạm lúc %s. Liên hệ người cấp (%s) để nhận mật khẩu, '
