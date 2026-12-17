@@ -1075,8 +1075,12 @@
   P.exportStatsCsv = function () {
     const t = this.buildStatsTable();
     if (!t) { this.showToast('⏳ Số liệu đang tải, thử lại sau giây lát.'); return; }
-    const q = (v) => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
-    const csv = '﻿' + [[t.title], [], t.head].concat(t.rows).map(r => r.map(q).join(',')).join('\n');
+    const q = (v) => {
+      let s = String(v == null ? '' : v);
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const csv = '\uFEFF' + [[t.title], [], t.head].concat(t.rows).map(r => r.map(q).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);

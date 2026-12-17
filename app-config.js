@@ -35,14 +35,16 @@
     directorSigner: 'Trưởng Ban Chỉ đạo 5S',
 
     // 4. Mã tài khoản Admin chính mặc định (khớp với biến môi trường ADMIN_CODES trên máy chủ)
-    primaryAdminCodes: ['ADMIN-VPI'],
+    // TẠM THỜI giữ 'BV-345' (Admin của hệ thống đang chạy) cho tới khi chuyển sang hệ thống của Bệnh viện;
+    // sau bàn giao xóa 'BV-345' ở đây và trong biến ADMIN_CODES trên Vercel.
+    primaryAdminCodes: ['ADMIN-VPI', 'BV-345'],
 
     // 5. Đường dẫn trang Pháp lý bắt buộc của App Store & Google Play
     privacyUrl: 'privacy.html',
     supportUrl: 'support.html',
 
     // 6. Phiên bản ứng dụng
-    appVersion: '3.2.0',
+    appVersion: '3.3.0',
   };
 
   function isNativePlatform() {

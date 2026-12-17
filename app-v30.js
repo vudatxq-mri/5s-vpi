@@ -20,23 +20,15 @@
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
   const APP_RELEASE = {
-    version: 'V32b',
+    version: 'V33',
     date: '17/12/2026',
     notes: [
-      'Sửa lỗi tải lại App trên điện thoại không thấy ảnh 5S các khu vực đã gửi (bộ nhớ máy đầy hoặc có ảnh chưa gửi được).',
+      'Tăng cường bảo mật & phân quyền toàn hệ thống: khóa chỉnh sửa tên đăng nhập, chống sửa lịch/ảnh chéo khoa, bảo vệ tài khoản Admin chính và khóa brute-force cho mọi tài khoản.',
+      'An toàn dữ liệu: nút làm mới bộ nhớ đệm chỉ làm mới trên thiết bị, không bao giờ xóa dữ liệu máy chủ; đồng bộ chống xung đột khi nhiều sự kiện xảy ra cùng lúc.',
+      'Ổn định gửi ảnh: lỗi ảnh thu nhỏ không còn làm gián đoạn việc ghi nhận ảnh 5S chính; đồng bộ chuẩn múi giờ Việt Nam trên máy chủ.',
+      'Xuất Excel (CSV) theo đúng ngày được chọn và chống lỗi công thức Excel; tăng cường bảo vệ XSS trên giao diện lịch sử và bản in A4.',
       'Lịch sử: chọn nhanh Hôm nay / Hôm qua / 7 ngày / Tháng này / Quý này / Năm nay, ảnh nhóm theo từng ngày.',
-      'Ảnh 5S nhẹ hơn mà vẫn rõ (1280px, WebP), danh sách dùng ảnh thu nhỏ nên tải nhanh, không giật.',
-      'Khu vực 5S: bỏ các ô thống kê trùng lặp, bộ lọc số to rõ ràng, hiện giờ cập nhật gần nhất.',
-      'Lịch sử chụp & chấm 5S theo từng ngày: đủ mọi ảnh đã gửi trong ngày, sang ngày mới tự chuyển sang ngày mới; giờ ghi nhận theo giờ chuẩn của máy chủ.',
-      'Bỏ ca đêm. Khung giờ ca sáng / ca chiều riêng cho Khối chuyên môn và Khối hành chính.',
-      'Sửa thống kê hoạt động (không còn số âm, đúng theo ngày đang chọn); bấm từng ô để xem danh sách khu vực tương ứng.',
-      'Đánh giá 5S khoa/phòng: chỉ rõ khu vực đạt / chưa đạt, thời hạn và yêu cầu khắc phục tùy chỉnh, gửi thông báo tới trưởng khoa, ĐD trưởng, cá nhân vi phạm; người nhận báo đã khắc phục.',
-      'Hòm thư góp ý 2 chiều: Admin trả lời kèm trạng thái xử lý, CBNV được báo khi có phản hồi và gửi thêm ý kiến.',
-      'Cài đặt App 5S VPI trên máy tính (Chrome, Edge, Safari) và điện thoại: nút “Cài đặt App” trên thanh đầu trang.',
-      'Ảnh 5S gửi lên máy chủ ngay sau khi bấm gửi; các máy khác cập nhật trong vài giây.',
-      'Mỗi tài khoản chỉ xem ảnh 5S của khoa/phòng mình; Ban 5S, HĐQT, Ban giám đốc xem toàn viện hoặc khu vực được giao.',
-      'Thông báo khi có phiên bản mới và khi có thông báo toàn viện / thông báo khoa mới.',
-      'Tối ưu đồng bộ để chạy ổn định khi khoảng 1000 CBNV dùng cùng lúc.'
+      'Ảnh 5S nhẹ hơn mà vẫn rõ (1280px, WebP), danh sách dùng ảnh thu nhỏ nên tải nhanh, không giật.'
     ]
   };
 

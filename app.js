@@ -697,17 +697,40 @@ class App5S {
     }
   }
 
-  resetToVpiStandard() {
-    if (!confirm('Khôi phục danh mục khu vực 5S chuẩn (18 khoa/phòng, 57 vị trí làm việc 5S) trên máy này?')) return;
-    // Xóa sạch toàn bộ cache phiên bản cũ trên thiết bị này
-    ['vpi_5s_data_v1', 'vpi_5s_data_v2', 'vpi_5s_data_v3_rbac', 'vpi_5s_data_v4_enhanced', 'vpi_5s_data_v5_grouped', 'vpi_5s_data_v5_final', 'vpi_5s_data_v6_evaluation', STORAGE_KEY].forEach(k => {
+  esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  csvCell(v) {
+    let s = String(v == null ? '' : v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  async resetToVpiStandard() {
+    if (!confirm('Xóa bộ nhớ đệm cục bộ trên thiết bị này và tải lại dữ liệu mới nhất từ máy chủ?')) return;
+    // V33 FIX: chỉ xóa cache trên thiết bị hiện tại, TUYỆT ĐỐI không đẩy lệnh xóa nhân sự/dữ liệu lên máy chủ
+    [
+      'vpi_5s_data_v1', 'vpi_5s_data_v2', 'vpi_5s_data_v3_rbac', 'vpi_5s_data_v4_enhanced',
+      'vpi_5s_data_v5_grouped', 'vpi_5s_data_v5_final', 'vpi_5s_data_v6_evaluation',
+      STORAGE_KEY, SYNC_VERSION_KEY, DATA_VER_KEY, SEEN_KEY
+    ].forEach(k => {
       try { localStorage.removeItem(k); } catch (e) {}
     });
+    const keepAuth = this.data.auth;
     this.data = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA));
+    this.data.auth = keepAuth;
     this.normalizeData();
-    this.saveData();
+    this.syncVersion = 0;
+    this.needFullPull = true;
+    this.syncSnapshot = this.buildSyncSnapshot(this.data);
+    this.saveData(false);
+    if (this.authToken) {
+      this.showToast('🔄 Đã làm sạch bộ nhớ đệm, đang tải lại toàn bộ dữ liệu từ máy chủ...');
+      await this.pullStateFromServer(true);
+    }
     this.render();
-    this.showToast('Đã khôi phục toàn bộ 20 Khoa và 75 Khu vực làm việc chuẩn VPI!');
+    this.showToast('✅ Đã làm mới bộ nhớ đệm trên thiết bị này!');
   }
 
   getSortedDepartments() {
@@ -4332,15 +4355,15 @@ Trân trọng cảm ơn!`);
     const targetDate = customDate || this.scheduleState.selectedDate || this.getTodayDateString();
     const depts = this.data.departments || [];
     const rooms = this.data.rooms || [];
-    const schedules = this.data.schedules || {};
-    const roomSchedules = schedules.rooms_schedule || [];
+    const q = (v) => this.csvCell(v);
 
     let csv = `\uFEFFBÁO CÁO HOẠT ĐỘNG VÀ 5S BUỒNG PHÒNG TOÀN VIỆN VPI - NGÀY ${targetDate}\n`;
     csv += 'STT,Ngày Báo Cáo,Mã Khoa,Tên Khoa/Phòng,Mã Phòng,Tên Buồng Phòng,Tầng,Trạng Thái Hoạt Động,Nhân Sự Trực Ca,Tình Trạng 5S Hết Ca,Giờ Nộp 5S,Kết Quả Duyệt\n';
 
     rooms.forEach((r, idx) => {
       const d = depts.find(dept => dept.id == r.department_id) || { code: '', name: '' };
-      const rs = this.getRoomSchedule(r.id);
+      // V33 FIX: truyền đúng targetDate khi xuất báo cáo cho ngày bất kỳ
+      const rs = this.getRoomSchedule(r.id, targetDate);
       const isWorkingStr = rs.is_working ? 'Đang làm việc' : 'Không làm việc';
       const staffNames = (rs.staff_assigned || []).map(s => `${s.name} (${s.role})`).join('; ') || 'Chưa phân công';
       const s5Status = !rs.is_working ? 'Không làm việc' : (this.isShiftDone(rs) ? 'Đã thực hiện' : 'Chưa thực hiện');
@@ -4348,7 +4371,7 @@ Trân trọng cảm ơn!`);
 
       const st = rs.post_shift_5s && this.isShiftDone(rs) ? rs.post_shift_5s.status : '';
       const auditScore = st === 'approved' ? 'Đạt' : (st === 'rejected' ? 'Không đạt' : (st ? 'Chờ duyệt' : ''));
-      csv += `"${idx + 1}","${targetDate}","${d.code}","${d.name}","${r.code || ''}","${r.name}","${r.floor || ''}","${isWorkingStr}","${staffNames}","${s5Status}","${s5Time}","${auditScore}"\n`;
+      csv += [idx + 1, targetDate, d.code, d.name, r.code || '', r.name, r.floor || '', isWorkingStr, staffNames, s5Status, s5Time, auditScore].map(q).join(',') + '\n';
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -4359,15 +4382,13 @@ Trân trọng cảm ơn!`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    this.showToast('📥 Đã xuất báo cáo lịch làm việc & trạng thái buồng phòng ra file CSV!');
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    this.showToast(`📥 Đã xuất báo cáo ngày ${targetDate} ra file CSV!`);
   }
 
   importScheduleFromFile(e) {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    this.closeModal();
-    this.showToast(`✅ Đã nhập lịch thành công từ tệp ${file.name}!`);
-    this.render();
+    try { if (e && e.target) e.target.value = ''; } catch (err) {}
+    this.showToast('ℹ️ Tính năng nhập lịch từ tệp Excel hiện đang phát triển. Vui lòng phân công trực tiếp tại tab Khu vực 5S.');
   }
 
   broadcastEndShift5SReminder() {
@@ -10373,7 +10394,7 @@ Trân trọng cảm ơn!`);
         </table>
 
         <div class="title">BẢNG TỔNG HỢP & ĐÁNH GIÁ 5S CHI TIẾT TỪNG KHU VỰC LÀM VIỆC</div>
-        <div class="subtitle">Đơn vị: ${deptTitleText} • Ngày đánh giá: ${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}</div>
+        <div class="subtitle">Đơn vị: ${this.esc(deptTitleText)} • Ngày đánh giá: ${this.esc(date.slice(8, 10))}/${this.esc(date.slice(5, 7))}/${this.esc(date.slice(0, 4))}</div>
 
         <div class="summary-box">
           <table style="width: 100%;">
@@ -10422,7 +10443,7 @@ Trân trọng cảm ơn!`);
                   statusBadge = '<span style="color:#64748b;">Nghỉ ca trực</span>';
                   resultBadge = '<span style="color:#64748b;">—</span>';
                 } else if (hasPhoto) {
-                  statusBadge = `<span class="status-pass">Đã nộp (${s5.submitted_at || audit?.audit_time || 'Đúng giờ'})</span>`;
+                  statusBadge = `<span class="status-pass">Đã nộp (${this.esc(s5.submitted_at || audit?.audit_time || 'Đúng giờ')})</span>`;
                   if (isApproved) {
                     resultBadge = '<span class="status-pass">🟢 ĐẠT CHUẨN 5S</span>';
                   } else if (isRejected) {
@@ -10440,13 +10461,13 @@ Trân trọng cảm ơn!`);
                 return `
                   <tr>
                     <td class="center font-mono">${rowStt++}</td>
-                    ${rmIdx === 0 ? `<td rowspan="${deptRooms.length}" class="bold dept-header-row" style="vertical-align: middle;">${d.name}<br><span style="font-size:10px; font-weight:normal; color:#475569;">(${deptRooms.length} vị trí • ${d.doctor_in_charge || 'Trưởng khoa'})</span></td>` : ''}
-                    <td class="bold">${rm.name}</td>
-                    <td class="center font-mono">${rm.code || 'P-' + rm.id}</td>
-                    <td>${staffNames}</td>
+                    ${rmIdx === 0 ? `<td rowspan="${deptRooms.length}" class="bold dept-header-row" style="vertical-align: middle;">${this.esc(d.name)}<br><span style="font-size:10px; font-weight:normal; color:#475569;">(${deptRooms.length} vị trí • ${this.esc(d.doctor_in_charge || 'Trưởng khoa')})</span></td>` : ''}
+                    <td class="bold">${this.esc(rm.name)}</td>
+                    <td class="center font-mono">${this.esc(rm.code || 'P-' + rm.id)}</td>
+                    <td>${this.esc(staffNames)}</td>
                     <td class="center">${statusBadge}</td>
                     <td class="center">${resultBadge}</td>
-                    <td style="font-size: 10.5px;">${issueText}</td>
+                    <td style="font-size: 10.5px;">${this.esc(issueText)}</td>
                   </tr>
                 `;
               }).join('');
@@ -10459,12 +10480,12 @@ Trân trọng cảm ơn!`);
             <td>
               <div class="bold">CÁN BỘ GIÁM SÁT 5S TOÀN VIỆN</div>
               <div style="font-style: italic; font-size: 11px; margin-bottom: 45px;">(Ký và ghi rõ họ tên)</div>
-              <div class="bold">${this.getHospitalMeta().officerSigner}</div>
+              <div class="bold">${this.esc(this.getHospitalMeta().officerSigner)}</div>
             </td>
             <td>
               <div class="bold">TRƯỞNG BAN CHỈ ĐẠO 5S BỆNH VIỆN</div>
               <div style="font-style: italic; font-size: 11px; margin-bottom: 45px;">(Ký, ghi rõ họ tên và đóng dấu)</div>
-              <div class="bold">${this.getHospitalMeta().directorSigner}</div>
+              <div class="bold">${this.esc(this.getHospitalMeta().directorSigner)}</div>
             </td>
           </tr>
         </table>
@@ -10878,22 +10899,45 @@ Trân trọng cảm ơn!`);
   }
 
   // Tải ảnh (base64) trong hàng đợi lên kho ảnh Supabase, thay bằng đường link
+  // V33: tách riêng ảnh chính & ảnh thu nhỏ (thumb lỗi không làm hỏng lượt gửi ảnh chính)
   async uploadPendingPhotos() {
-    const urls = new Set();
-    this.outbox.forEach(op => { if (op.d && op.c !== 'singleton') this.collectDataUrls(op.d, urls); });
+    const mainUrls = new Set();
+    const thumbUrls = new Set();
+    this.outbox.forEach(op => {
+      if (!op || !op.d || op.c === 'singleton') return;
+      if (op.c === 'rooms_schedule' && op.d.post_shift_5s && typeof op.d.post_shift_5s.thumb === 'string'
+          && op.d.post_shift_5s.thumb.startsWith('data:image/')) {
+        thumbUrls.add(op.d.post_shift_5s.thumb);
+      }
+      this.collectDataUrls(op.d, mainUrls);
+    });
+    thumbUrls.forEach(u => mainUrls.delete(u));
+
+    const replaceAll = (from, to) => {
+      this.outbox.forEach(op => this.replaceStringDeep(op, from, to));
+      this.replaceStringDeep(this.data, from, to);
+      for (const [id, json] of this.syncSnapshot) {
+        if (json.includes(from)) this.syncSnapshot.set(id, json.split(from).join(to));
+      }
+      this.persistOutbox();
+      this.saveLocalSnapshot();
+    };
+
     this.lastUploadedPhotoCount = 0;
-    for (const dataUrl of urls) {
-      this.lastUploadedPhotoCount++;
+    for (const dataUrl of mainUrls) {
       const res = await this.apiFetch('upload', { method: 'POST', body: JSON.stringify({ dataUrl }) });
       const url = res && res.url;
       if (!url) throw new Error('Tải ảnh thất bại');
-      this.outbox.forEach(op => this.replaceStringDeep(op, dataUrl, url));
-      this.replaceStringDeep(this.data, dataUrl, url);
-      for (const [id, json] of this.syncSnapshot) {
-        if (json.includes(dataUrl)) this.syncSnapshot.set(id, json.split(dataUrl).join(url));
+      this.lastUploadedPhotoCount++;
+      replaceAll(dataUrl, url);
+    }
+    for (const dataUrl of thumbUrls) {
+      try {
+        const res = await this.apiFetch('upload', { method: 'POST', body: JSON.stringify({ dataUrl }) });
+        replaceAll(dataUrl, (res && res.url) || '');
+      } catch (e) {
+        replaceAll(dataUrl, '');
       }
-      this.persistOutbox();
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data)); } catch (e) {}
     }
   }
 
@@ -11096,6 +11140,27 @@ Trân trọng cảm ơn!`);
   }
 
   async pullStateFromServer(force = false) {
+    if (!this.authToken) return false;
+    // V33: khóa chống chạy chồng chéo nhiều yêu cầu pull đồng thời (tránh race condition ghi đè bản mới bằng bản cũ)
+    if (this.pullInFlight) {
+      if (force) this.pendingForcePull = true;
+      return this.pullInFlight;
+    }
+    this.pullInFlight = (async () => {
+      try {
+        return await this._doPullStateFromServer(force);
+      } finally {
+        this.pullInFlight = null;
+        if (this.pendingForcePull) {
+          this.pendingForcePull = false;
+          setTimeout(() => this.pullStateFromServer(true), 100);
+        }
+      }
+    })();
+    return this.pullInFlight;
+  }
+
+  async _doPullStateFromServer(force = false) {
     if (!this.authToken) return false;
     let stored = false;
     try {

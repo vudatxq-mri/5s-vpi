@@ -106,12 +106,14 @@
     return `${wd}, ${fmtVN(iso)} – ${n} khu vực đã gửi ảnh`;
   };
 
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
   P.renderHistoryPresets = function () {
     const r = this.getHistoryRange();
     const btn = ([id, label]) => `<button onclick="app5s.setHistoryPreset('${id}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition ${r.preset === id ? 'bg-emerald-600 text-white shadow-xs' : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-emerald-100'}">${label}</button>`;
     return `
       <div class="flex flex-wrap gap-1.5">${PRESETS.map(btn).join('')}</div>
-      ${r.from !== r.to ? `<div class="text-[11px] text-slate-500">Đang xem: <strong>${fmtVN(r.from)} – ${fmtVN(r.to)}</strong>${this.historyLoading ? ' • ⏳ đang tải ảnh các ngày cũ từ máy chủ...' : ''}${this.historyError ? ` • <span class="text-red-600">${this.historyError}</span>` : ''}</div>` : ''}`;
+      ${r.from !== r.to ? `<div class="text-[11px] text-slate-500">Đang xem: <strong>${fmtVN(r.from)} – ${fmtVN(r.to)}</strong>${this.historyLoading ? ' • ⏳ đang tải ảnh các ngày cũ từ máy chủ...' : ''}${this.historyError ? ` • <span class="text-red-600">${esc(this.historyError)}</span>` : ''}</div>` : ''}`;
   };
 
   // Ảnh của các ngày cũ hơn phần dữ liệu đã tải về máy: lấy từ máy chủ (theo quyền xem ảnh của tài khoản)

@@ -39,12 +39,20 @@ def _login(body):
             pw_version = core.set_password(code, core.DEFAULT_PASSWORD, must_change=True, bump=False)
     if not ok:
         fails = (row.get('failed_count') or 0) + 1 if row else 1
-        patch = {'failed_count': fails}
+        locked_until = None
         if fails >= core.MAX_LOGIN_FAILS:
-            patch = {'failed_count': 0,
-                     'locked_until': (now + _dt.timedelta(seconds=core.LOCK_SECONDS)).isoformat()}
+            fails = 0
+            locked_until = (now + _dt.timedelta(seconds=core.LOCK_SECONDS)).isoformat()
         if row:
-            core.rest('PATCH', 'staff_auth', {'code': 'eq.' + code}, patch, prefer='return=minimal')
+            core.rest('PATCH', 'staff_auth', {'code': 'eq.' + code},
+                      {'failed_count': fails, 'locked_until': locked_until}, prefer='return=minimal')
+        else:
+            # V33: tạo dòng staff_auth ngay khi sai mật khẩu lần đầu (chặn bypass khóa brute-force)
+            core.rest('POST', 'staff_auth', {'on_conflict': 'code'}, [{
+                'code': code, 'password_hash': None, 'must_change': True, 'pw_version': 1,
+                'failed_count': fails, 'locked_until': locked_until,
+                'updated_at': now.isoformat(),
+            }], prefer='resolution=merge-duplicates,return=minimal')
         raise core.ApiError(401, 'Tên đăng nhập hoặc mật khẩu không chính xác!')
     if row and (row.get('failed_count') or row.get('locked_until')):
         core.rest('PATCH', 'staff_auth', {'code': 'eq.' + code},

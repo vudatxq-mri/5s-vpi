@@ -94,7 +94,7 @@ REVIEW_FIELDS_AUDIT = (
     'status', 'evaluation_result', 'evaluator_name', 'evaluator_code', 'evaluator_role',
     'evaluation_date', 'evaluation_time', 'evaluation_notes', 'issue_detected', 'remedy_deadline',
 )
-PROTECTED_STAFF_FIELDS = ('code', 'staff_code', 'role', 'role_level', 'is_admin', 'is_supervisor', 'can_review',
+PROTECTED_STAFF_FIELDS = ('code', 'staff_code', 'username', 'role', 'role_level', 'is_admin', 'is_supervisor', 'can_review',
                           'area_scope',     # V29: khu vực được giao (chỉ Admin sửa)
                           'leader_group')   # V29d: Hội đồng quản trị / Ban giám đốc (chỉ Admin sửa)
 BOARD_GROUPS = ('hdqt', 'bgd')
@@ -280,6 +280,8 @@ def norm_code(s):
 
 def find_staff_by_login(username):
     u = str(username or '').strip().lower()
+    if not u:
+        return None
     u_clean = u.replace('-', '')
     rows = []
     offset = 0
@@ -291,10 +293,14 @@ def find_staff_by_login(username):
         if not chunk or len(chunk) < PAGE:
             break
         offset += PAGE
+    # V33: luôn ưu tiên khớp chính xác mã nhân viên (key) trước khi dò username
     for r in rows:
         code = (r['key'] or '').lower()
+        if u == code or u_clean == code.replace('-', ''):
+            return r['key']
+    for r in rows:
         user = (r.get('username') or '').lower()
-        if u in (code, user) or u_clean in (code.replace('-', ''), user.replace('-', '')):
+        if user and (u == user or u_clean == user.replace('-', '')):
             return r['key']
     return None
 
@@ -302,8 +308,12 @@ def find_staff_by_login(username):
 # ---------------------------------------------------------------------------
 # Người dùng & quyền (đồng bộ với logic V26 trong app.js)
 # ---------------------------------------------------------------------------
+def is_root_admin(u):
+    return norm_code((u or {}).get('code')) in get_admin_codes()
+
+
 def is_admin(u):
-    return norm_code(u.get('code')) in get_admin_codes() or u.get('role') == 'admin' or u.get('is_admin') is True
+    return is_root_admin(u) or u.get('role') == 'admin' or u.get('is_admin') is True
 
 
 def can_review(u):
@@ -342,8 +352,28 @@ def can_review_room(u, room_id, rooms_cache=None):
     return is_admin(u) or (can_review(u) and area_in_scope(u, room_id, rooms_cache))
 
 
+def vn_now_dt():
+    return _dt.datetime.utcnow() + _dt.timedelta(hours=7)
+
+
 def vn_today():
-    return (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).date().isoformat()
+    return vn_now_dt().date().isoformat()
+
+
+def _dept_has_review_scope(u, dept_id, rooms_cache):
+    """V33: kiểm tra người duyệt có quyền trên ít nhất 1 khu vực thuộc dept_id."""
+    if is_leader(u):
+        return True
+    if not can_review(u):
+        return False
+    sc = u.get('area_scope')
+    if not isinstance(sc, dict) or sc.get('all') is True:
+        return True
+    allowed_ids = {str(x) for x in (sc.get('rooms') or [])}
+    if not allowed_ids:
+        return False
+    rmap = rooms_dept_map()
+    return any(same_dept(rmap.get(rid), dept_id) for rid in allowed_ids)
 
 
 def is_storage_url(v):
@@ -426,10 +456,8 @@ def check_op(u, op, existing, rooms_cache, password_updates):
                 notices.pop(dept, None)
             cur['dept_notices'] = notices
             return True, cur, ''
-        if k in ('hospital', 'criteria'):
-            return (True, d, '') if is_leader(u) else (False, None, 'Chỉ Ban chỉ đạo được sửa cấu hình bệnh viện')
-        if k in ('shift_config', 'schedules_meta'):
-            return (True, d, '') if is_manager(u) else (False, None, 'Không có quyền sửa cấu hình ca')
+        if k in ('hospital', 'criteria', 'shift_config', 'schedules_meta'):
+            return (True, d, '') if is_leader(u) else (False, None, 'Chỉ Ban chỉ đạo được sửa cấu hình toàn viện')
         return (True, d, '') if is_leader(u) else (False, None, 'Không có quyền')
 
     if c == 'departments':
@@ -451,32 +479,44 @@ def check_op(u, op, existing, rooms_cache, password_updates):
 
     if c == 'staff':
         target_code = norm_code(k)
+        target_is_root = target_code in get_admin_codes()
         if is_delete:
             if target_code == norm_code(u['code']):
                 return False, None, 'Không thể tự xóa tài khoản của mình'
+            if target_is_root:
+                return False, None, 'Không thể xóa tài khoản Admin chính'
             if is_admin(u):
+                if existing and is_admin(existing) and not is_root_admin(u):
+                    return False, None, 'Chỉ Admin chính được xóa tài khoản Admin khác'
                 return True, None, ''
             if is_manager(u) and existing and same_dept(existing.get('department_id'), u.get('department_id')) \
-                    and not can_review(existing):
+                    and not can_review(existing) and not is_admin(existing):
                 return True, None, ''
             return False, None, 'Không có quyền xóa nhân sự'
         d = dict(d)
         new_pw = d.pop('password', None)
         if is_admin(u):
+            if target_is_root and not is_root_admin(u):
+                return False, None, 'Chỉ Admin chính được sửa tài khoản Admin chính'
             if not existing or new_pw:
                 password_updates[target_code] = new_pw or DEFAULT_PASSWORD
             d['code'] = target_code
             d['staff_code'] = target_code
+            if not d.get('username'):
+                d['username'] = target_code
             return True, d, ''
         if existing is None:
+            if target_is_root:
+                return False, None, 'Mã tài khoản được bảo vệ'
             if not (is_manager(u) and same_dept(d.get('department_id'), u.get('department_id'))):
                 return False, None, 'Không có quyền thêm nhân sự'
             d.update({'role': 'staff', 'role_level': 'staff', 'is_admin': False, 'is_supervisor': False,
-                      'can_review': False, 'code': target_code, 'staff_code': target_code})
+                      'can_review': False, 'code': target_code, 'staff_code': target_code, 'username': target_code})
             password_updates[target_code] = new_pw or DEFAULT_PASSWORD
             return True, d, ''
         is_self = target_code == norm_code(u['code'])
-        is_mgr_of = is_manager(u) and same_dept(existing.get('department_id'), u.get('department_id'))
+        is_mgr_of = (is_manager(u) and same_dept(existing.get('department_id'), u.get('department_id'))
+                     and not is_admin(existing) and not can_review(existing))
         if not (is_self or is_mgr_of):
             return False, None, 'Không có quyền sửa nhân sự này'
         for f in PROTECTED_STAFF_FIELDS:
@@ -485,7 +525,7 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             else:
                 d.pop(f, None)
         d['department_id'] = existing.get('department_id')
-        if new_pw and is_mgr_of and not is_self and not can_review(existing):
+        if new_pw and is_mgr_of and not is_self:
             password_updates[target_code] = new_pw
         return True, d, ''
 
@@ -493,7 +533,7 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         if is_delete:
             if existing is None:
                 return True, None, ''
-            if can_review(u):
+            if can_review_room(u, existing.get('room_id'), rooms_cache):
                 return True, None, ''
             if norm_code(existing.get('sender_code')) == norm_code(u['code']) and existing.get('status') in (None, '', 'pending'):
                 return True, None, ''
@@ -505,22 +545,28 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             for f in PHOTO_FIELDS_AUDIT:
                 if existing.get(f) and not d.get(f):
                     d[f] = existing[f]
-        # Người gửi phiếu do máy chủ ghi nhận (không tin dữ liệu từ máy khách)
+        # V33: ảnh mới đính kèm phiếu phải đã tải lên kho ảnh máy chủ
+        for f in PHOTO_FIELDS_AUDIT:
+            val = d.get(f)
+            old_val = (existing or {}).get(f)
+            if val and val != old_val and not is_storage_url(val):
+                return False, None, 'Ảnh phiếu 5S chưa tải lên kho ảnh máy chủ'
+        # Người gửi phiếu & ngày giờ gửi do máy chủ ghi nhận (không tin dữ liệu từ máy khách)
         if existing is None:
             d['sender_code'] = u['code']
-            # V31: ngày giờ gửi theo GIỜ MÁY CHỦ (Việt Nam), không theo đồng hồ điện thoại
-            vn_now = _dt.datetime.utcnow() + _dt.timedelta(hours=7)
+            vn_now = vn_now_dt()
             d['server_at'] = vn_now.strftime('%Y-%m-%d %H:%M')
             if d.get('device_date') is None and d.get('audit_date'):
                 d['device_date'] = '%s %s' % (d.get('audit_date'), d.get('audit_time') or '')
             d['audit_date'] = vn_now.strftime('%Y-%m-%d')
             d['audit_time'] = vn_now.strftime('%H:%M')
-        elif existing.get('server_at'):
-            for f in ('server_at', 'audit_date', 'audit_time', 'device_date'):
-                if f in existing:
-                    d[f] = existing[f]
         else:
-            d['sender_code'] = existing.get('sender_code') or d.get('sender_code')
+            # V33 FIX: luôn khóa sender_code từ bản ghi gốc kể cả khi đã có server_at
+            d['sender_code'] = existing.get('sender_code') or u['code']
+            if existing.get('server_at'):
+                for f in ('server_at', 'audit_date', 'audit_time', 'device_date'):
+                    if f in existing:
+                        d[f] = existing[f]
         if can_review(u):
             # V29: người duyệt chỉ được ghi kết quả duyệt cho khu vực được giao
             if not can_review_room(u, d.get('room_id'), rooms_cache):
@@ -539,6 +585,8 @@ def check_op(u, op, existing, rooms_cache, password_updates):
                 if f != 'status':
                     d[f] = '' if f != 'evaluation_result' else None
             return True, d, ''
+        if existing.get('status') == 'approved':
+            return False, None, 'Phiếu đã được duyệt ĐẠT, không thể chỉnh sửa'
         if norm_code(existing.get('sender_code')) == norm_code(u['code']):
             for f in REVIEW_FIELDS_AUDIT:
                 if f in existing:
@@ -547,10 +595,36 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         return False, None, 'Chỉ người được duyệt mới được chấm phiếu 5S'
 
     if c == 'rooms_schedule':
+        # V33: ràng buộc khóa bản ghi phải đúng định dạng "<room_id>|<YYYY-MM-DD>"
+        if '|' not in k:
+            return False, None, 'Khóa lịch buồng phòng không hợp lệ'
+        k_room, k_date = k.split('|', 1)
+        if not re.match(r'^\d{4}-\d{2}-\d{2}$', k_date):
+            return False, None, 'Ngày trong khóa lịch không hợp lệ'
+        room_dept = _room_dept(k_room, rooms_cache)
+        mgr_here = is_leader(u) or (is_manager(u) and (same_dept(room_dept, u.get('department_id')) or area_in_scope(u, k_room, rooms_cache)))
+        rev_here = can_review_room(u, k_room, rooms_cache)
+        staff_here = mgr_here or rev_here or same_dept(room_dept, u.get('department_id')) or area_in_scope(u, k_room, rooms_cache)
+
         if is_delete:
-            return (True, None, '') if is_manager(u) else (False, None, 'Không có quyền xóa lịch')
+            return (True, None, '') if mgr_here else (False, None, 'Không có quyền xóa lịch khu vực này')
+        if not staff_here:
+            return False, None, 'Không có quyền cập nhật khu vực thuộc khoa/phòng khác'
+
         d = dict(d)
         d.pop('_auto', None)
+        d['room_id'] = int(k_room) if k_room.isdigit() else k_room
+        d['date'] = k_date
+
+        # V33: chỉ quản lý khoa/khu vực mới được sửa trạng thái làm việc (is_working) & phân công nhân sự (staff_assigned)
+        if not mgr_here:
+            if existing:
+                d['is_working'] = existing.get('is_working', True)
+                d['staff_assigned'] = existing.get('staff_assigned', [])
+            else:
+                d['is_working'] = True
+                d['staff_assigned'] = []
+
         if isinstance(d.get('post_shift_5s'), dict) and 'photo_hidden' in d['post_shift_5s']:
             d['post_shift_5s'] = {k2: v2 for k2, v2 in d['post_shift_5s'].items() if k2 != 'photo_hidden'}
         # V32b: ảnh thu nhỏ chỉ nhận đường dẫn kho ảnh máy chủ
@@ -559,33 +633,31 @@ def check_op(u, op, existing, rooms_cache, password_updates):
             d['post_shift_5s'] = dict(d['post_shift_5s'], thumb='')
         ex_post = (existing or {}).get('post_shift_5s') or None
         in_post = d.get('post_shift_5s') or None
-        # Bản ghi trống (không ảnh, không có dấu "xóa có chủ đích") không được ghi đè ảnh đã nộp từ máy khác
-        if ex_post and ex_post.get('photo') and not (in_post or {}).get('photo') and not (in_post or {}).get('cleared_by'):
+        # V33: chỉ người có quyền duyệt khu vực mới được xóa ảnh có chủ đích (cleared_by)
+        can_clear = rev_here and bool((in_post or {}).get('cleared_by'))
+        if ex_post and ex_post.get('photo') and not (in_post or {}).get('photo') and not can_clear:
             d['post_shift_5s'] = ex_post
-        room_id = d.get('room_id')
-        old_post = (existing or {}).get('post_shift_5s') or None
+        old_post = ex_post
         new_post = d.get('post_shift_5s') or None
         old_st = (old_post or {}).get('status')
         new_st = (new_post or {}).get('status')
         photo_changed = bool(new_post) and (new_post or {}).get('photo') != (old_post or {}).get('photo')
-        # V29: ảnh mới phải là ảnh ĐÃ tải lên kho ảnh (không nhận ảnh base64 / link ngoài). Trước đây lỗi tải ảnh
-        # vẫn ghi nhận "đã nộp" cho ngày làm việc.
+        # V29: ảnh mới phải là ảnh ĐÃ tải lên kho ảnh (không nhận ảnh base64 / link ngoài).
         if photo_changed and new_post.get('photo') and not is_storage_url(new_post.get('photo')):
             return False, None, 'Ảnh chưa tải lên kho ảnh máy chủ, chưa ghi nhận'
-        if not can_review_room(u, room_id, rooms_cache):
-            # Người không có quyền duyệt khu vực này: không được tự đặt kết quả duyệt, không được ghi đè ảnh đã ĐẠT.
-            # (Ảnh bị KHÔNG ĐẠT thì được chụp gửi lại.)
+        if not rev_here:
             if new_st in REVIEW_STATUSES and new_st != old_st:
                 d['post_shift_5s'] = old_post
             elif old_st == 'approved':
                 d['post_shift_5s'] = old_post
-            elif photo_changed and str(d.get('date') or '')[:10] != vn_today():
-                # V29: chỉ được nộp ảnh cho NGÀY HÔM NAY (chặn nộp bù cho ngày cũ)
+            elif photo_changed and k_date != vn_today():
                 return False, None, 'Chỉ được nộp ảnh 5S cho ngày hôm nay'
+            elif not mgr_here and not photo_changed:
+                return False, None, 'Không có quyền sửa lịch buồng phòng'
         post = d.get('post_shift_5s')
         if isinstance(post, dict) and post.get('photo') and post.get('photo') != (old_post or {}).get('photo'):
             post = dict(post)
-            post['server_at'] = (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).strftime('%Y-%m-%d %H:%M')
+            post['server_at'] = vn_now_dt().strftime('%Y-%m-%d %H:%M')
             post['submitted_by_code'] = u['code']  # người nộp do máy chủ ghi nhận
             d['post_shift_5s'] = post
         elif isinstance(post, dict) and old_post and old_post.get('server_at'):
@@ -600,6 +672,17 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         if is_delete:
             return (True, None, '') if is_leader(u) else (False, None, 'Không có quyền')
         if can_review(u):
+            dept_id = (existing or d or {}).get('dept_id')
+            if not _dept_has_review_scope(u, dept_id, rooms_cache):
+                return False, None, 'Không có quyền đánh giá khoa ngoài phạm vi được giao'
+            d = dict(d)
+            d['evaluator_code'] = norm_code(u['code'])
+            d['evaluator_name'] = clean_text(str(u.get('name') or ''))[:80]
+            # V33: hợp nhất giữ nguyên xác nhận khắc phục (acks) của khoa
+            if existing and isinstance(existing.get('acks'), dict):
+                merged_acks = dict(d.get('acks') or {}) if isinstance(d.get('acks'), dict) else {}
+                merged_acks.update(existing['acks'])
+                d['acks'] = merged_acks
             return True, d, ''
         # V31: người nhận thông báo (trưởng khoa, ĐD trưởng, cá nhân vi phạm) chỉ được XÁC NHẬN đã nhận / đã khắc phục
         me = norm_code(u['code'])
@@ -611,7 +694,7 @@ def check_op(u, op, existing, rooms_cache, password_updates):
                 acks[me] = {'status': 'fixed' if mine.get('status') == 'fixed' else 'seen',
                             'note': clean_text(str(mine.get('note') or ''))[:500],
                             'name': clean_text(str(u.get('name') or ''))[:80],
-                            'at': (_dt.datetime.utcnow() + _dt.timedelta(hours=7)).strftime('%Y-%m-%d %H:%M')}
+                            'at': vn_now_dt().strftime('%Y-%m-%d %H:%M')}
             out['acks'] = acks
             return True, out, ''
         return False, None, 'Chỉ người được duyệt mới được đánh giá khoa'
@@ -721,6 +804,14 @@ def apply_ops(u, ops, client_reset=None):
 
     for code, pw in password_updates.items():
         set_password(code, pw, must_change=True, bump=True)
+
+    # V33: thu hồi dòng staff_auth khi tài khoản nhân sự bị xóa
+    for r in rows:
+        if r['collection'] == 'staff' and r['deleted']:
+            try:
+                rest('DELETE', 'staff_auth', {'code': 'eq.' + r['key']}, prefer='return=minimal')
+            except Exception:
+                pass
 
     return {'applied': len(rows), 'rejected': rejected}
 
@@ -1032,7 +1123,7 @@ def pull(since, after=None):
         days = int(env('RETENTION_DAYS', '45') or 45)
     except ValueError:
         days = 45
-    cutoff = (_dt.date.today() - _dt.timedelta(days=days)).isoformat()
+    cutoff = (vn_now_dt().date() - _dt.timedelta(days=days)).isoformat()
     cur = decode_cursor(after) if after else None
     # Phiên bản chụp TRƯỚC khi đọc trang đầu: thay đổi xảy ra trong lúc tải các trang sau sẽ được lấy lại ở lần đồng bộ kế.
     version = current_version() if not cur else None
@@ -1159,17 +1250,22 @@ def save_photo(data_url):
         raise ApiError(400, 'Ảnh không hợp lệ')
     ctype = m.group(1).replace('jpg', 'jpeg')
     try:
-        content = base64.b64decode(m.group(2), validate=False)
+        content = base64.b64decode(m.group(2), validate=True)
     except Exception:
-        raise ApiError(400, 'Ảnh không hợp lệ')
+        raise ApiError(400, 'Dữ liệu ảnh base64 không hợp lệ')
     if len(content) > MAX_PHOTO_BYTES:
         raise ApiError(413, 'Ảnh quá lớn (tối đa 3 MB)')
-    sig_ok = (content[:3] == b'\xff\xd8\xff' or content[:8] == b'\x89PNG\r\n\x1a\n'
-              or (content[:4] == b'RIFF' and content[8:12] == b'WEBP'))
-    if not sig_ok:
-        raise ApiError(400, 'Tệp không phải ảnh')
-    ext = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'}[ctype]
-    today = _dt.date.today()
+    if content[:3] == b'\xff\xd8\xff':
+        real_ctype, ext = 'image/jpeg', 'jpg'
+    elif content[:8] == b'\x89PNG\r\n\x1a\n':
+        real_ctype, ext = 'image/png', 'png'
+    elif content[:4] == b'RIFF' and content[8:12] == b'WEBP':
+        real_ctype, ext = 'image/webp', 'webp'
+    else:
+        raise ApiError(400, 'Tệp không phải ảnh hợp lệ')
+    if real_ctype != ctype:
+        ctype = real_ctype
+    today = vn_now_dt().date()
     path = '%04d/%02d/%02d/%s.%s' % (today.year, today.month, today.day, uuid.uuid4().hex, ext)
     return storage_upload(path, content, ctype)
 
@@ -1178,9 +1274,13 @@ def save_photo(data_url):
 # Tiện ích HTTP cho các handler
 # ---------------------------------------------------------------------------
 def read_json(handler, limit=6 * 1024 * 1024):
-    n = int(handler.headers.get('Content-Length') or 0)
-    if n > limit:
-        raise ApiError(413, 'Dữ liệu gửi lên quá lớn')
+    raw_len = handler.headers.get('Content-Length')
+    try:
+        n = int(raw_len) if raw_len is not None else 0
+    except ValueError:
+        raise ApiError(400, 'Content-Length không hợp lệ')
+    if n < 0 or n > limit:
+        raise ApiError(413, 'Dữ liệu gửi lên quá lớn hoặc không hợp lệ')
     raw = handler.rfile.read(n) if n else b''
     if not raw:
         return {}
