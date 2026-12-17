@@ -23,7 +23,7 @@ const SECURITY_LOG_KEY = 'vpi_5s_security_logs_v1';
 // =========================================================================
 const REVIEW_POLICY = {
   version: 'xlsx-vpi-20261122',
-  ADMIN_CODES: ['BV-345'],
+  ADMIN_CODES: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.primaryAdminCodes) || ['ADMIN-VPI'],
   REVIEWER_CODES: [
     'BV-001', 'BV-002', 'BV-004', 'BV-026', 'BV-042', 'BV-121A', 'BV-157', 'BV-196',
     'BV-202', 'BV-243', 'BV-245', 'BV-254', 'BV-269', 'BV-289', 'BV-305', 'BV-306',
@@ -39,6 +39,8 @@ const REVIEW_POLICY = {
 // =========================================================================
 const TOKEN_KEY = 'vpi_5s_token_v27';
 const SYNC_VERSION_KEY = 'vpi_5s_sync_version_v27';
+// V32b: phiên bản đồng bộ mà dữ liệu đang LƯU trên máy thực sự tương ứng (khác SYNC_VERSION => tải lại toàn bộ)
+const DATA_VER_KEY = 'vpi_5s_data_version_v32b';
 const OUTBOX_KEY = 'vpi_5s_outbox_v27';
 const SEEN_KEY = 'vpi_5s_seen_versions_v28';
 const SYNC_COLLECTIONS = {
@@ -78,15 +80,17 @@ const DEFAULT_SEED_DATA = {
     department: 'Hội đồng Quản lý Chất lượng & Ban Chỉ đạo 5S Toàn Viện',
     slogan: 'Sàng lọc - Sắp xếp - Sạch sẽ - Săn sóc - Sẵn sàng',
     address: 'Lạc Ý, Định Trung, TP. Vĩnh Yên, Tỉnh Vĩnh Phúc',
-    hotline: '+84916306115',
-    supportEmail: 'vudatxq@gmail.com',
-    author: 'Vũ Đạt, Bệnh viện Vĩnh Phúc VPI',
-    copyright: 'Phát triển bởi Vũ Đạt, Bệnh viện Vĩnh Phúc VPI',
-    director: 'ThS. BSCKII. Phạm Quỳnh Hưng',
+    hotline: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.hotline) || 'Liên hệ Phòng QLCL / Tổ CNTT',
+    hotlineTel: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.hotlineTel) || '',
+    supportEmail: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.supportEmail) || 'cntt@benhvienvinhphucvpi.vn',
+    adminUnit: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.adminUnit) || 'Phòng Quản lý Chất lượng & Tổ CNTT',
+    author: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.adminUnit) || 'Phòng Quản lý Chất lượng & Tổ CNTT',
+    copyright: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.copyright) || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI',
+    director: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.directorSigner) || 'Trưởng Ban Chỉ đạo 5S',
     directorTitle: 'Trưởng ban Chỉ đạo 5S Bệnh viện',
-    officer: 'KTV. Vũ Bá Đạt',
-    officerId: 'BV-345',
-    officerTitle: 'Cán bộ Giám sát 5S Toàn Viện & KTV Trưởng CĐHA',
+    officer: (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.officerSigner) || 'Đại diện Hội đồng 5S',
+    officerId: 'ADMIN-VPI',
+    officerTitle: 'Cán bộ Giám sát 5S Toàn Viện',
     supervisionCycle: 'Tháng 10/2026 (Kiểm tra hằng ngày)',
     complianceRate: 100,
     averageScore: 98.5,
@@ -284,8 +288,20 @@ class App5S {
     // V27: Trạng thái đồng bộ máy chủ
     this.authToken = null;
     try { this.authToken = localStorage.getItem(TOKEN_KEY) || null; } catch (e) {}
+    // V32: Trên App Native (iOS/Android), phục hồi phiên từ Capacitor Preferences nếu localStorage bị dọn
+    if (!this.authToken && typeof window !== 'undefined' && window.VPI_5S_NATIVE && window.VPI_5S_NATIVE.isNative()) {
+      window.VPI_5S_NATIVE.restoreNativeToken(TOKEN_KEY).then((tok) => {
+        if (tok && !this.authToken) {
+          this.authToken = tok;
+          try { localStorage.setItem(TOKEN_KEY, tok); } catch (e) {}
+          this.pullStateFromServer(true);
+        }
+      }).catch(() => {});
+    }
     this.syncVersion = 0;
     try { this.syncVersion = parseInt(localStorage.getItem(SYNC_VERSION_KEY) || '0', 10) || 0; } catch (e) {}
+    // V32b: dữ liệu lưu trên máy không khớp phiên bản đã đồng bộ (bộ nhớ đầy / bị dọn) => tải lại toàn bộ khi mở App
+    try { if (this.syncVersion && localStorage.getItem(DATA_VER_KEY) !== String(this.syncVersion)) this.needFullPull = true; } catch (e) { this.needFullPull = true; }
     this.outbox = [];
     try { this.outbox = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]') || []; } catch (e) { this.outbox = []; }
     this.syncSnapshot = this.buildSyncSnapshot(this.data);
@@ -446,10 +462,24 @@ class App5S {
       if (!s.username) s.username = s.code;
     });
 
-    this.data.hospital.hotline = '+84916306115';
-    this.data.hospital.supportEmail = 'vudatxq@gmail.com';
-    this.data.hospital.author = 'Vũ Đạt, Bệnh viện Vĩnh Phúc VPI';
-    this.data.hospital.copyright = 'Phát triển bởi Vũ Đạt, Bệnh viện Vĩnh Phúc VPI';
+    // V32: Chuẩn hóa thông tin liên hệ Bệnh viện (tránh dùng email cá nhân @gmail.com cũ trong cache trình duyệt)
+    const cfg = (typeof window !== 'undefined' && window.VPI_5S_CONFIG) || {};
+    const isPersonalEmail = (s) => /@gmail\.com$/i.test(String(s || '').trim());
+    if (!this.data.hospital.hotline || isPersonalEmail(this.data.hospital.supportEmail)) {
+      this.data.hospital.hotline = cfg.hotline || 'Liên hệ Phòng QLCL / Tổ CNTT';
+      this.data.hospital.hotlineTel = cfg.hotlineTel || '';
+      this.data.hospital.supportEmail = cfg.supportEmail || 'cntt@benhvienvinhphucvpi.vn';
+      this.data.hospital.adminUnit = cfg.adminUnit || 'Phòng Quản lý Chất lượng & Tổ CNTT';
+      this.data.hospital.author = this.data.hospital.adminUnit;
+      this.data.hospital.copyright = cfg.copyright || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI';
+      this.data.hospital.officer = cfg.officerSigner || 'Đại diện Hội đồng 5S';
+    }
+    if (!this.data.hospital.supportEmail) this.data.hospital.supportEmail = cfg.supportEmail || 'cntt@benhvienvinhphucvpi.vn';
+    if (!this.data.hospital.adminUnit) this.data.hospital.adminUnit = cfg.adminUnit || 'Phòng Quản lý Chất lượng & Tổ CNTT';
+    if (!this.data.hospital.author) this.data.hospital.author = this.data.hospital.adminUnit;
+    if (!this.data.hospital.copyright) this.data.hospital.copyright = cfg.copyright || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI';
+    if (!this.data.hospital.officer) this.data.hospital.officer = cfg.officerSigner || 'Đại diện Hội đồng 5S';
+    if (!this.data.hospital.director) this.data.hospital.director = cfg.directorSigner || 'Trưởng Ban Chỉ đạo 5S';
 
     if (!this.data.admin_messages || !Array.isArray(this.data.admin_messages)) {
       this.data.admin_messages = []; // V27: bỏ tin nhắn mẫu
@@ -460,7 +490,7 @@ class App5S {
       this.data.hospital.notice = JSON.parse(JSON.stringify(DEFAULT_SEED_DATA.hospital.notice));
     }
 
-    // V25 SECURITY FIX: mặc định CHƯA đăng nhập (trước đây tự đăng nhập bằng tài khoản quản trị BV-345)
+    // V25 SECURITY FIX: mặc định CHƯA đăng nhập (trước đây tự đăng nhập bằng tài khoản quản trị mặc định)
     if (!this.data.auth) {
       this.data.auth = { isLoggedIn: false, currentUserId: null, locationMode: 'internal' };
     }
@@ -638,6 +668,7 @@ class App5S {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
       } catch (quotaError) {
         console.warn('LocalStorage Quota Exceeded. Trimming older photos in audits...', quotaError);
+        try { localStorage.removeItem(DATA_VER_KEY); } catch (e) {}
         // V27: khi đã có máy chủ, dữ liệu gốc nằm trên máy chủ => không cắt ảnh (tránh gửi ảnh rỗng lên máy chủ)
         if (!this.authToken && Array.isArray(this.data.audits) && this.data.audits.length > 25) {
           for (let i = 25; i < this.data.audits.length; i++) {
@@ -817,7 +848,7 @@ class App5S {
         localStorage.setItem('vpi_5s_saved_auth', JSON.stringify(savedAuth));
       }
     } catch (e) {}
-    const CURRENT_VERSION = 'v31_20261212';
+    const CURRENT_VERSION = 'v32b_20261217';
     try {
       const savedVer = localStorage.getItem('vpi_5s_app_version');
       if (savedVer !== CURRENT_VERSION) {
@@ -825,7 +856,7 @@ class App5S {
         if ('caches' in window) {
           caches.keys().then(keys => {
             keys.forEach(k => {
-              if (k !== 'vpi-5s-cache-v31_20261212') caches.delete(k);
+              if (k !== 'vpi-5s-cache-v32b_20261217') caches.delete(k);
             });
           });
         }
@@ -1548,7 +1579,7 @@ class App5S {
 
     const dept = (this.data.departments || []).find(d => d.id == audit.department_id) || { name: 'Chưa xác định' };
     const room = (this.data.rooms || []).find(r => r.id == audit.room_id) || { name: 'Buồng bệnh' };
-    const currentUser = this.getCurrentUser() || { name: 'KTV. Vũ Bá Đạt', code: 'BV-345', title: 'Cán bộ Giám sát 5S' };
+    const currentUser = this.getCurrentUser() || { name: 'Cán bộ Giám sát 5S', code: '', title: 'Cán bộ Giám sát 5S' };
 
     const modalHtml = `
       <div class="p-5 space-y-4 max-h-[85vh] overflow-y-auto no-scrollbar">
@@ -1742,7 +1773,7 @@ class App5S {
     if (!audit) return;
 
     const result = this.currentEvaluationResult; // 'pass' or 'fail'
-    const currentUser = this.getCurrentUser() || { name: 'KTV. Vũ Bá Đạt', code: 'BV-345', title: 'Cán bộ Giám sát 5S' };
+    const currentUser = this.getCurrentUser() || { name: 'Cán bộ Giám sát 5S', code: '', title: 'Cán bộ Giám sát 5S' };
 
     const notesInput = document.getElementById('eval-notes-input');
     const issueInput = document.getElementById('eval-issue-input');
@@ -2554,9 +2585,109 @@ class App5S {
   }
 
   // =========================================================================
-  // TÍNH NĂNG V12: HỖ TRỢ KỸ THUẬT, LIÊN HỆ, GÓP Ý ADMIN & BẢN QUYỀN VŨ ĐẠT
+  // V32: THÔNG TIN HỖ TRỢ KỸ THUẬT, LIÊN HỆ & GÓP Ý BAN QUẢN TRỊ 5S BỆNH VIỆN
   // =========================================================================
+  getHospitalMeta() {
+    const cfg = (typeof window !== 'undefined' && window.VPI_5S_CONFIG) || {};
+    const h = (this.data && this.data.hospital) || {};
+    const hotline = h.hotline || cfg.hotline || 'Liên hệ Phòng QLCL / Tổ CNTT';
+    const rawTel = h.hotlineTel || cfg.hotlineTel || (/^[+\d\s().-]{7,}$/.test(hotline) ? hotline : '');
+    const telClean = String(rawTel || '').replace(/[^\d+]/g, '');
+    return {
+      hospitalName: h.name || cfg.hospitalName || 'Bệnh viện Vĩnh Phúc VPI',
+      adminUnit: h.adminUnit || cfg.adminUnit || 'Phòng Quản lý Chất lượng & Tổ CNTT',
+      adminLabel: cfg.adminLabel || 'Quản trị viên 5S VPI',
+      supportEmail: h.supportEmail || cfg.supportEmail || 'cntt@benhvienvinhphucvpi.vn',
+      hotline,
+      hotlineHref: telClean ? ('tel:' + telClean) : '',
+      copyright: h.copyright || cfg.copyright || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI',
+      officerSigner: h.officer || cfg.officerSigner || 'Đại diện Hội đồng 5S',
+      directorSigner: h.director || cfg.directorSigner || 'Trưởng Ban Chỉ đạo 5S',
+      privacyUrl: cfg.privacyUrl || 'privacy.html',
+      supportUrl: cfg.supportUrl || 'support.html',
+      appVersion: cfg.appVersion || '3.2.0'
+    };
+  }
+
+  openHospitalSupportConfigModal() {
+    if (!this.isHospitalLeaderOrSupervisor()) {
+      alert('Chỉ Admin / Ban chỉ đạo 5S mới được sửa thông tin liên hệ bệnh viện.');
+      return;
+    }
+    const meta = this.getHospitalMeta();
+    const modalHtml = `
+      <div class="p-5 space-y-4 max-h-[85vh] overflow-y-auto no-scrollbar">
+        <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+          <div>
+            <h3 class="text-sm font-black text-slate-900 dark:text-white">CẤU HÌNH LIÊN HỆ &amp; QUẢN TRỊ BỆNH VIỆN</h3>
+            <p class="text-[10px] text-emerald-600 font-bold">Đồng bộ toàn viện cho mọi thiết bị Web, iOS &amp; Android</p>
+          </div>
+          <button onclick="app5s.closeModal()" class="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="block font-bold mb-1">Đơn vị quản trị / Hỗ trợ kỹ thuật</label>
+            <input type="text" id="hosp-cfg-unit" value="${meta.adminUnit}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5">
+          </div>
+          <div>
+            <label class="block font-bold mb-1">Email hỗ trợ kỹ thuật của Bệnh viện</label>
+            <input type="email" id="hosp-cfg-email" value="${meta.supportEmail}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5 font-mono">
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block font-bold mb-1">Hotline hiển thị</label>
+              <input type="text" id="hosp-cfg-hotline" value="${meta.hotline}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5">
+            </div>
+            <div>
+              <label class="block font-bold mb-1">Số điện thoại quay số (tùy chọn)</label>
+              <input type="tel" id="hosp-cfg-tel" value="${(this.data.hospital && this.data.hospital.hotlineTel) || ''}" placeholder="VD: 02113861100" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5 font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block font-bold mb-1">Cán bộ ký báo cáo A4 (trái)</label>
+              <input type="text" id="hosp-cfg-officer" value="${meta.officerSigner}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5">
+            </div>
+            <div>
+              <label class="block font-bold mb-1">Lãnh đạo ký báo cáo A4 (phải)</label>
+              <input type="text" id="hosp-cfg-director" value="${meta.directorSigner}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5">
+            </div>
+          </div>
+          <div>
+            <label class="block font-bold mb-1">Dòng thông tin bản quyền / đơn vị chủ quản</label>
+            <input type="text" id="hosp-cfg-copyright" value="${meta.copyright}" class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5">
+          </div>
+          <button onclick="app5s.saveHospitalSupportConfig()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-3 rounded-2xl shadow-md transition">
+            LƯU CẤU HÌNH TOÀN VIỆN
+          </button>
+        </div>
+      </div>
+    `;
+    this.showModal(modalHtml);
+  }
+
+  saveHospitalSupportConfig() {
+    if (!this.isHospitalLeaderOrSupervisor()) return;
+    if (!this.data.hospital) this.data.hospital = {};
+    const g = (id) => (document.getElementById(id)?.value || '').trim();
+    this.data.hospital.adminUnit = g('hosp-cfg-unit') || 'Phòng Quản lý Chất lượng & Tổ CNTT';
+    this.data.hospital.author = this.data.hospital.adminUnit;
+    this.data.hospital.supportEmail = g('hosp-cfg-email') || 'cntt@benhvienvinhphucvpi.vn';
+    this.data.hospital.hotline = g('hosp-cfg-hotline') || 'Liên hệ Phòng QLCL / Tổ CNTT';
+    this.data.hospital.hotlineTel = g('hosp-cfg-tel');
+    this.data.hospital.officer = g('hosp-cfg-officer') || 'Đại diện Hội đồng 5S';
+    this.data.hospital.director = g('hosp-cfg-director') || 'Trưởng Ban Chỉ đạo 5S';
+    this.data.hospital.copyright = g('hosp-cfg-copyright') || 'Hệ thống Quản lý 5S — Bệnh viện Vĩnh Phúc VPI';
+    this.saveData();
+    this.closeModal();
+    this.render();
+    this.showToast('✅ Đã lưu và đồng bộ thông tin liên hệ Bệnh viện!');
+  }
+
   openContactSupportModal() {
+    const meta = this.getHospitalMeta();
     const modalHtml = `
       <div class="p-5 space-y-4 max-h-[85vh] overflow-y-auto no-scrollbar">
         <div class="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
@@ -2565,8 +2696,8 @@ class App5S {
               <i data-lucide="headset" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white">THÔNG TIN LIÊN HỆ & HỖ TRỢ KỸ THUẬT</h3>
-              <p class="text-[10px] text-emerald-600 font-bold">Hệ thống Quản lý 5S Bệnh viện Vĩnh Phúc VPI</p>
+              <h3 class="text-sm font-black text-slate-900 dark:text-white">THÔNG TIN LIÊN HỆ &amp; HỖ TRỢ KỸ THUẬT</h3>
+              <p class="text-[10px] text-emerald-600 font-bold">Hệ thống Quản lý 5S ${meta.hospitalName}</p>
             </div>
           </div>
           <button onclick="app5s.closeModal()" class="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400">
@@ -2577,42 +2708,59 @@ class App5S {
         <div class="bg-gradient-to-br from-emerald-600 via-teal-700 to-slate-900 rounded-3xl p-5 text-white space-y-2 shadow-lg">
           <div class="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-[10px] font-bold tracking-wider uppercase">
             <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-300"></i>
-            <span>THÔNG TIN PHÁT TRIỂN PHẦN MỀM</span>
+            <span>ĐƠN VỊ QUẢN LÝ &amp; VẬN HÀNH</span>
           </div>
-          <div class="text-base font-black">Phát triển bởi Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</div>
+          <div class="text-base font-black">${meta.copyright}</div>
+          <div class="text-xs text-emerald-200 font-bold">${meta.adminUnit} • Phiên bản ${meta.appVersion}</div>
           <p class="text-xs text-emerald-100 opacity-90 leading-relaxed">
-            Phần mềm Giám sát 5S Y tế, Bàn giao Buồng phòng & Duyệt 5S Đạt / Không đạt Bệnh viện Vĩnh Phúc VPI.
+            Phần mềm Giám sát 5S Y tế, Bàn giao Buồng phòng &amp; Duyệt 5S Đạt / Không đạt ${meta.hospitalName}.
           </p>
         </div>
 
         <div class="space-y-2.5 text-xs">
-          <a href="mailto:vudatxq@gmail.com" class="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition flex items-center space-x-3.5 shadow-2xs">
+          <a href="mailto:${meta.supportEmail}" class="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition flex items-center space-x-3.5 shadow-2xs">
             <div class="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
               <i data-lucide="mail" class="w-5 h-5"></i>
             </div>
             <div>
               <div class="text-[10px] text-slate-400 font-medium">Email Hỗ Trợ Kỹ Thuật:</div>
-              <div class="font-bold text-slate-900 dark:text-white font-mono text-sm">vudatxq@gmail.com</div>
+              <div class="font-bold text-slate-900 dark:text-white font-mono text-sm">${meta.supportEmail}</div>
               <div class="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">Chạm vào đây để gửi email ngay &rarr;</div>
             </div>
           </a>
 
-          <a href="tel:+84916306115" class="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition flex items-center space-x-3.5 shadow-2xs">
+          ${meta.hotlineHref ? `
+          <a href="${meta.hotlineHref}" class="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 transition flex items-center space-x-3.5 shadow-2xs">
             <div class="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
               <i data-lucide="phone-call" class="w-5 h-5"></i>
             </div>
             <div>
-              <div class="text-[10px] text-slate-400 font-medium">Hotline Trực Tiếp 24/7:</div>
-              <div class="font-bold text-slate-900 dark:text-white font-mono text-sm">+84916306115</div>
+              <div class="text-[10px] text-slate-400 font-medium">Hotline Hỗ Trợ Nội Bộ:</div>
+              <div class="font-bold text-slate-900 dark:text-white font-mono text-sm">${meta.hotline}</div>
               <div class="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">Chạm vào đây để gọi điện thoại ngay &rarr;</div>
             </div>
-          </a>
+          </a>` : `
+          <div class="p-3.5 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center space-x-3.5 shadow-2xs">
+            <div class="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <i data-lucide="phone-call" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="text-[10px] text-slate-400 font-medium">Kênh Hỗ Trợ Nội Bộ:</div>
+              <div class="font-bold text-slate-900 dark:text-white text-sm">${meta.hotline}</div>
+            </div>
+          </div>`}
+        </div>
+
+        <div class="flex items-center justify-center gap-4 text-[11px] text-slate-500 pt-1">
+          <a href="${meta.privacyUrl}" target="_blank" rel="noopener" class="hover:text-emerald-600 underline font-semibold">Chính sách bảo mật</a>
+          <span>•</span>
+          <a href="${meta.supportUrl}" target="_blank" rel="noopener" class="hover:text-emerald-600 underline font-semibold">Trang hỗ trợ</a>
         </div>
 
         <div class="pt-2">
           <button onclick="app5s.openFeedbackModal()" class="w-full bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 text-white font-black py-3 rounded-2xl shadow-md transition flex items-center justify-center space-x-2 text-xs">
             <i data-lucide="message-square-plus" class="w-4 h-4"></i>
-            <span>NHẮN TIN / GÓP Ý KIẾN CHO ADMIN NGAY</span>
+            <span>NHẮN TIN / GÓP Ý KIẾN CHO QUẢN TRỊ VIÊN</span>
           </button>
         </div>
       </div>
@@ -2621,7 +2769,8 @@ class App5S {
   }
 
   openFeedbackModal() {
-    const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: 'BV-345', department_id: 1 };
+    const meta = this.getHospitalMeta();
+    const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: '', department_id: 1 };
     const depts = this.getSortedDepartments();
 
     const modalHtml = `
@@ -2633,8 +2782,8 @@ class App5S {
               <i data-lucide="message-square-plus" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white">GÓP Ý KIẾN & NHẮN TIN CHO ADMIN</h3>
-              <p class="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">Tiếp nhận bởi Quản trị viên: Vũ Đạt</p>
+              <h3 class="text-sm font-black text-slate-900 dark:text-white">GÓP Ý KIẾN &amp; NHẮN TIN CHO ADMIN</h3>
+              <p class="text-[10px] text-indigo-600 dark:text-indigo-400 font-bold">Tiếp nhận bởi ${meta.adminUnit}</p>
             </div>
           </div>
           <button onclick="app5s.closeModal()" class="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400">
@@ -2647,13 +2796,13 @@ class App5S {
           <div class="flex items-center justify-between text-xs">
             <span class="font-bold text-slate-800 dark:text-slate-100 flex items-center space-x-1.5">
               <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600"></i>
-              <span>Phát triển bởi <strong class="text-emerald-700 dark:text-emerald-400">Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</strong></span>
+              <span><strong class="text-emerald-700 dark:text-emerald-400">${meta.adminUnit}</strong></span>
             </span>
             <span class="text-[10px] bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-300 font-bold px-2 py-0.5 rounded-full">Admin 5S</span>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-            <a href="tel:+84916306115" class="hover:text-emerald-600 font-bold font-mono">📞 Hotline: +84916306115</a>
-            <a href="mailto:vudatxq@gmail.com" class="hover:text-emerald-600 font-mono">✉️ vudatxq@gmail.com</a>
+            ${meta.hotlineHref ? `<a href="${meta.hotlineHref}" class="hover:text-emerald-600 font-bold font-mono">📞 Hotline: ${meta.hotline}</a>` : `<span class="font-semibold">📞 ${meta.hotline}</span>`}
+            <a href="mailto:${meta.supportEmail}" class="hover:text-emerald-600 font-mono">✉️ ${meta.supportEmail}</a>
           </div>
         </div>
 
@@ -2741,7 +2890,7 @@ class App5S {
     }
 
     const dept = (this.data.departments || []).find(d => d.id == deptId) || { name: 'Khoa phòng' };
-    const user = this.getCurrentUser() || { code: 'BV-345', name: 'Cán bộ 5S' };
+    const user = this.getCurrentUser() || { code: '', name: 'Cán bộ 5S' };
 
     const newMsg = {
       id: Date.now(),
@@ -2762,17 +2911,18 @@ class App5S {
     this.data.admin_messages.unshift(newMsg);
     this.saveData();
 
-    this.showToast('✅ Ý kiến đóng góp của bạn đã được gửi thành công đến Admin (Vũ Đạt)!');
+    this.showToast('✅ Ý kiến đóng góp của bạn đã được gửi thành công đến Ban Quản trị 5S!');
     this.closeModal();
     this.render();
   }
 
   sendFeedbackViaEmail() {
+    const meta = this.getHospitalMeta();
     const title = document.getElementById('feedback-title')?.value.trim() || 'Góp ý hệ thống 5S VPI';
-    const content = document.getElementById('feedback-content')?.value.trim() || 'Kính gửi Admin Vũ Đạt...';
+    const content = document.getElementById('feedback-content')?.value.trim() || 'Kính gửi Ban Quản trị 5S VPI...';
     const senderName = document.getElementById('feedback-sender-name')?.value.trim() || 'Cán bộ 5S';
     const mailSubject = encodeURIComponent(`[5S VPI] ${title}`);
-    const mailBody = encodeURIComponent(`Kính gửi Admin Vũ Đạt (Hotline: +84916306115),
+    const mailBody = encodeURIComponent(`Kính gửi ${meta.adminUnit},
 
 Người gửi: ${senderName}
 
@@ -2780,10 +2930,11 @@ Nội dung góp ý:
 ${content}
 
 Trân trọng cảm ơn!`);
-    window.open(`mailto:vudatxq@gmail.com?subject=${mailSubject}&body=${mailBody}`, '_blank');
+    window.open(`mailto:${meta.supportEmail}?subject=${mailSubject}&body=${mailBody}`, '_blank');
   }
 
   openAdminInboxModal() {
+    const meta = this.getHospitalMeta();
     const messages = this.data.admin_messages || [];
 
     const modalHtml = `
@@ -2794,8 +2945,8 @@ Trân trọng cảm ơn!`);
               <i data-lucide="inbox" class="w-5 h-5"></i>
             </div>
             <div>
-              <h3 class="text-sm font-black text-slate-900 dark:text-white">HỘP THƯ TIN NHẮN & GÓP Ý ADMIN</h3>
-              <p class="text-[10px] text-indigo-600 font-bold">Quản trị viên: Vũ Đạt • Hotline: +84916306115</p>
+              <h3 class="text-sm font-black text-slate-900 dark:text-white">HỘP THƯ TIN NHẮN &amp; GÓP Ý ADMIN</h3>
+              <p class="text-[10px] text-indigo-600 font-bold">${meta.adminUnit} • ${meta.hotline}</p>
             </div>
           </div>
           <button onclick="app5s.closeModal()" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">
@@ -2864,7 +3015,9 @@ Trân trọng cảm ơn!`);
   quickReplyMessage(msgId) {
     const msg = (this.data.admin_messages || []).find(m => m.id == msgId);
     if (!msg) return;
-    const replyText = prompt(`Nhập nội dung phản hồi cho "${msg.sender_name}" (${msg.title}):`, `Admin (Vũ Đạt): Đã tiếp nhận và xử lý.`);
+    const u = this.getCurrentUser();
+    const who = (u && u.name) ? u.name : 'Ban Quản trị 5S';
+    const replyText = prompt(`Nhập nội dung phản hồi cho "${msg.sender_name}" (${msg.title}):`, `${who}: Đã tiếp nhận và xử lý.`);
     if (replyText && replyText.trim()) {
       msg.reply = replyText.trim();
       msg.reply_date = new Date().toLocaleString('vi-VN');
@@ -2878,6 +3031,7 @@ Trân trọng cảm ơn!`);
   }
 
   renderAppFooterHtml() {
+    const meta = this.getHospitalMeta();
     return `
       <footer class="mt-8 mb-4 px-4 py-4 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm rounded-3xl border border-slate-200/90 dark:border-slate-700/90 text-center space-y-2.5 shadow-sm">
         <div class="flex items-center justify-center space-x-2 text-xs font-bold text-slate-800 dark:text-slate-100">
@@ -2888,18 +3042,23 @@ Trân trọng cảm ơn!`);
         </div>
 
         <div class="text-xs font-black text-slate-700 dark:text-slate-200">
-          Phát triển bởi <strong class="text-emerald-600 dark:text-emerald-400">Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</strong>
+          <strong class="text-emerald-600 dark:text-emerald-400">${meta.copyright}</strong>
         </div>
 
         <div class="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-1 border-t border-slate-100 dark:border-slate-700/60">
-          <a href="mailto:vudatxq@gmail.com" class="hover:text-emerald-600 font-semibold flex items-center space-x-1.5 transition">
+          <a href="mailto:${meta.supportEmail}" class="hover:text-emerald-600 font-semibold flex items-center space-x-1.5 transition">
             <i data-lucide="mail" class="w-3.5 h-3.5 text-indigo-500"></i>
-            <span>vudatxq@gmail.com</span>
+            <span>${meta.supportEmail}</span>
           </a>
-          <a href="tel:+84916306115" class="hover:text-emerald-600 font-black text-emerald-600 dark:text-emerald-400 flex items-center space-x-1.5 transition">
+          ${meta.hotlineHref ? `
+          <a href="${meta.hotlineHref}" class="hover:text-emerald-600 font-black text-emerald-600 dark:text-emerald-400 flex items-center space-x-1.5 transition">
             <i data-lucide="phone-call" class="w-3.5 h-3.5 text-emerald-600"></i>
-            <span>Hotline: +84916306115</span>
-          </a>
+            <span>Hotline: ${meta.hotline}</span>
+          </a>` : `
+          <span class="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center space-x-1.5">
+            <i data-lucide="phone-call" class="w-3.5 h-3.5 text-emerald-600"></i>
+            <span>${meta.hotline}</span>
+          </span>`}
           <button onclick="app5s.openFeedbackModal()" class="text-indigo-600 dark:text-indigo-400 font-bold hover:underline flex items-center space-x-1.5 transition">
             <i data-lucide="message-square-plus" class="w-3.5 h-3.5 text-indigo-600"></i>
             <span>Nhắn tin cho Admin</span>
@@ -3122,13 +3281,13 @@ Trân trọng cảm ơn!`);
                 ${m.content}
               </div>
 
-              <!-- Phản hồi trực tiếp từ Admin Vũ Đạt -->
+              <!-- Phản hồi trực tiếp từ Ban Quản trị 5S -->
               ${m.reply ? `
                 <div class="text-[11.5px] text-emerald-900 dark:text-emerald-100 bg-emerald-50/90 dark:bg-emerald-950/60 p-3 rounded-xl border border-emerald-300 dark:border-emerald-700 space-y-1">
                   <div class="flex items-center justify-between text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                     <span class="flex items-center space-x-1">
                       <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
-                      <span>Phản hồi từ Admin (Vũ Đạt):</span>
+                      <span>Phản hồi từ Ban Quản trị 5S:</span>
                     </span>
                     <span>${m.reply_date || ''}</span>
                   </div>
@@ -3136,7 +3295,7 @@ Trân trọng cảm ơn!`);
                 </div>
               ` : `
                 <div class="text-[10.5px] text-slate-400 italic">
-                  ⏳ Ý kiến của bạn đã được chuyển tới Admin Vũ Đạt và đang được xử lý...
+                  ⏳ Ý kiến của bạn đã được chuyển tới Ban Quản trị 5S và đang được xử lý...
                 </div>
               `}
             </div>
@@ -3156,9 +3315,10 @@ Trân trọng cảm ơn!`);
   }
 
   // =========================================================================
-  // V13 TÍNH NĂNG 4: QUÊN MẬT KHẨU - GỬI YÊU CẦU CẤP LẠI CHO ADMIN VŨ ĐẠT
+  // QUÊN MẬT KHẨU - GỬI YÊU CẦU CẤP LẠI CHO BAN QUẢN TRỊ 5S BỆNH VIỆN
   // =========================================================================
   openForgotPasswordModal() {
+    const meta = this.getHospitalMeta();
     const modalHtml = `
       <div class="p-5 space-y-4 max-h-[85vh] overflow-y-auto no-scrollbar">
         <div class="flex items-center justify-between border-b pb-3">
@@ -3168,7 +3328,7 @@ Trân trọng cảm ơn!`);
             </div>
             <div>
               <h3 class="text-sm font-black text-slate-900 dark:text-white">QUÊN MẬT KHẨU ĐĂNG NHẬP</h3>
-              <p class="text-[10px] text-amber-600 font-bold">Cấp lại mật khẩu qua Quản trị viên Vũ Đạt</p>
+              <p class="text-[10px] text-amber-600 font-bold">Cấp lại mật khẩu qua ${meta.adminUnit}</p>
             </div>
           </div>
           <button onclick="app5s.closeModal()" class="p-1.5 rounded-xl text-slate-400 hover:bg-slate-100">
@@ -3179,17 +3339,17 @@ Trân trọng cảm ơn!`);
         <div class="bg-amber-50 dark:bg-amber-950/40 p-3 rounded-2xl border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 space-y-1">
           <div class="font-bold flex items-center space-x-1">
             <i data-lucide="info" class="w-3.5 h-3.5"></i>
-            <span>Mật khẩu ban đầu mặc định: <strong>123456</strong></span>
+            <span>Hướng dẫn cấp lại mật khẩu nội bộ</span>
           </div>
           <p class="text-[11px] opacity-90">
-            Nếu bạn đã đổi mật khẩu và không nhớ, vui lòng gửi yêu cầu bên dưới hoặc gọi hotline Admin để được cấp lại tức thì.
+            Nếu bạn quên mật khẩu đăng nhập, vui lòng gửi yêu cầu bên dưới hoặc liên hệ Lãnh đạo khoa / ${meta.adminUnit} để được cấp mật khẩu tạm thời.
           </p>
         </div>
 
         <div class="space-y-3 text-xs">
           <div>
             <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Mã nhân viên (Tên đăng nhập) *</label>
-            <input type="text" id="forgot-staff-code" placeholder="Ví dụ: BV-345 hoặc BV-002..." class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5 font-bold font-mono">
+            <input type="text" id="forgot-staff-code" placeholder="Ví dụ: BV-002..." class="w-full bg-slate-50 dark:bg-slate-900 border rounded-xl p-2.5 font-bold font-mono">
           </div>
           <div>
             <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Họ và tên cán bộ *</label>
@@ -3210,13 +3370,18 @@ Trân trọng cảm ơn!`);
           </button>
         </div>
 
-        <!-- Hotline trực tiếp -->
+        <!-- Hỗ trợ trực tiếp -->
         <div class="pt-2 border-t border-slate-100 dark:border-slate-800 text-center text-xs space-y-1">
-          <div class="text-slate-400 text-[11px]">Cần cấp lại mật khẩu gấp? Gọi trực tiếp:</div>
-          <a href="tel:+84916306115" class="inline-flex items-center space-x-1.5 font-bold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
+          <div class="text-slate-400 text-[11px]">Cần hỗ trợ cấp lại mật khẩu gấp?</div>
+          ${meta.hotlineHref ? `
+          <a href="${meta.hotlineHref}" class="inline-flex items-center space-x-1.5 font-bold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
             <i data-lucide="phone-call" class="w-4 h-4"></i>
-            <span>Hotline Admin: +84916306115</span>
-          </a>
+            <span>Hotline hỗ trợ: ${meta.hotline}</span>
+          </a>` : `
+          <div class="inline-flex items-center space-x-1.5 font-bold text-emerald-600 dark:text-emerald-400 text-xs">
+            <i data-lucide="phone-call" class="w-4 h-4"></i>
+            <span>${meta.hotline}</span>
+          </div>`}
         </div>
       </div>
     `;
@@ -3270,7 +3435,7 @@ Trân trọng cảm ơn!`);
     this.data.admin_messages.unshift(newMsg);
     this.saveData();
 
-    this.showToast('✅ Đã gửi yêu cầu cấp lại mật khẩu tới Admin (Vũ Đạt)! Vui lòng chờ phản hồi hoặc gọi Hotline.');
+    this.showToast('✅ Đã gửi yêu cầu cấp lại mật khẩu tới Ban Quản trị 5S! Vui lòng chờ phản hồi.');
     this.closeModal();
   }
 
@@ -3587,7 +3752,7 @@ Trân trọng cảm ơn!`);
     let roomId = options.roomId || this.currentShiftRoomId || this.newAuditState.roomId || 34;
     const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng y tế', department_id: 8 };
     const dept = (this.data.departments || []).find(d => d.id == room.department_id) || { name: 'Khoa phòng' };
-    const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: 'BV-345', title: 'Cán bộ giám sát' };
+    const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: '', title: 'Cán bộ giám sát' };
     const staffName = `${user.name} (${user.code})`;
 
     this.liveCameraOptions = {
@@ -3749,9 +3914,55 @@ Trân trọng cảm ơn!`);
     this.startLiveCameraStream();
   }
 
-  fallbackToNativeCamera() {
+  async fallbackToNativeCamera() {
     const opt = this.liveCameraOptions || {};
     this.stopLiveCameraStream();
+    // V32: Ưu tiên dùng Native Camera Plugin khi chạy trên App iOS / Android (Capacitor)
+    if (typeof window !== 'undefined' && window.VPI_5S_NATIVE && window.VPI_5S_NATIVE.isNative()) {
+      try {
+        const rawDataUrl = await window.VPI_5S_NATIVE.captureNativePhoto();
+        if (!rawDataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          let w = img.width || 1280;
+          let h = img.height || 720;
+          const MAX_DIM = this.PHOTO_MAX_DIM || 1024;
+          if (w > MAX_DIM || h > MAX_DIM) {
+            const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
+            w = Math.round(w * ratio);
+            h = Math.round(h * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          this.stamp5SWatermark(canvas, {
+            deptName: opt.deptName || 'Khoa phòng',
+            roomName: opt.roomName || 'Khu vực 5S',
+            staffName: opt.staffName || 'Cán bộ 5S',
+            shiftName: opt.shiftName || 'Ca làm việc 5S'
+          });
+          const photoUrl = this.encodePhoto ? this.encodePhoto(canvas) : canvas.toDataURL('image/jpeg', 0.68);
+          if (opt.target === 'audit') {
+            this.newAuditState.afterPhoto = photoUrl;
+            this.closeModal();
+            this.render();
+          } else {
+            this.currentShiftPhoto = photoUrl;
+            this.currentShiftPhotoRoomId = opt.roomId;
+            this.currentShiftPhotoTakenAt = new Date().toISOString();
+            if (opt.roomId) this.openEndShift5SModal(opt.roomId);
+            setTimeout(() => this.updateShiftPhotoPreviewUI(photoUrl), 80);
+          }
+          this.showToast('✅ Đã chụp và đóng dấu ngày giờ thực tế vào ảnh 5S!');
+        };
+        img.src = rawDataUrl;
+        return;
+      } catch (err) {
+        console.warn('[5S-VPI] Native camera cancelled or failed:', err);
+        return;
+      }
+    }
     // V29: chỉ mở camera của máy (capture), không mở thư viện ảnh
     if (opt.target === 'audit') {
       const camInput = document.getElementById('audit-camera-input');
@@ -3779,7 +3990,7 @@ Trân trọng cảm ơn!`);
     let height = (video && video.videoHeight) || 720;
     // V25 PERF: thu nhỏ ảnh camera về tối đa 1024px (trước đây giữ nguyên độ phân giải camera 1080p-4K
     // => mỗi ảnh 0,5-2MB base64, làm đầy bộ nhớ 5MB của trình duyệt chỉ sau vài ảnh và tự xóa ảnh cũ)
-    const MAX_PHOTO_DIM = 1024;
+    const MAX_PHOTO_DIM = this.PHOTO_MAX_DIM || 1024;
     if (width > MAX_PHOTO_DIM || height > MAX_PHOTO_DIM) {
       const ratio = Math.min(MAX_PHOTO_DIM / width, MAX_PHOTO_DIM / height);
       width = Math.round(width * ratio);
@@ -3806,7 +4017,7 @@ Trân trọng cảm ơn!`);
       shiftName: opt.shiftName
     });
 
-    const photoUrl = canvas.toDataURL('image/jpeg', 0.68);
+    const photoUrl = this.encodePhoto ? this.encodePhoto(canvas) : canvas.toDataURL('image/jpeg', 0.68);
 
     this.stopLiveCameraStream();
 
@@ -3871,7 +4082,7 @@ Trân trọng cảm ơn!`);
         const canvas = document.createElement('canvas');
         let width = img.width;
         let height = img.height;
-        const maxDim = 850;
+        const maxDim = this.PHOTO_MAX_DIM || 850;
         if (width > maxDim || height > maxDim) {
           if (width > height) {
             height = Math.round((height * maxDim) / width);
@@ -3890,7 +4101,7 @@ Trân trọng cảm ơn!`);
         const roomId = this.currentShiftRoomId || this.newAuditState.roomId || 34;
         const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng y tế', department_id: 8 };
         const dept = (this.data.departments || []).find(d => d.id == room.department_id) || { name: 'Khoa phòng' };
-        const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: 'BV-345' };
+        const user = this.getCurrentUser() || { name: 'Cán bộ 5S', code: '' };
 
         this.stamp5SWatermark(canvas, {
           deptName: dept.name,
@@ -3899,7 +4110,7 @@ Trân trọng cảm ơn!`);
           shiftName: this.newAuditState.shift || 'Ca trực buồng phòng'
         });
 
-        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.68);
+        const compressedDataUrl = this.encodePhoto ? this.encodePhoto(canvas) : canvas.toDataURL('image/jpeg', 0.68);
 
         this.currentShiftPhotoRoomId = shiftRoomIdForPhoto;
         this.currentShiftPhotoTakenAt = new Date().toISOString();
@@ -3930,7 +4141,7 @@ Trân trọng cảm ơn!`);
 
     const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng', department_id: rs.department_id };
     const dept = (this.data.departments || []).find(d => d.id == room.department_id) || { name: 'Khoa' };
-    const user = this.getCurrentUser() || { name: 'Nhân viên trực', code: 'BV-345', title: 'Cán bộ 5S' };
+    const user = this.getCurrentUser() || { name: 'Nhân viên trực', code: '', title: 'Cán bộ 5S' };
 
     const assignedNames = (rs.staff_assigned || []).map(s => s.name).join(', ') || user.name;
     const currentTime = new Date().toTimeString().slice(0, 5);
@@ -3977,6 +4188,8 @@ Trân trọng cảm ơn!`);
       submitted_by_code: user.code,
       staff_on_duty: assignedNames,
       taken_at: this.currentShiftPhotoTakenAt || new Date().toISOString(),
+      // V32b: ảnh thu nhỏ (~15–25 KB) cho danh sách; ảnh đầy đủ chỉ tải khi bấm xem
+      thumb: (this.photoThumbs && this.photoThumbs.get(photoInput)) || '',
       audit_id: newAudit.id,
       notes: notes
     };
@@ -4443,27 +4656,13 @@ Trân trọng cảm ơn!`);
             </div>
           </div>
 
-          <!-- 4 Ô Thống Kê Nhanh -->
-          <div class="grid grid-cols-4 gap-1.5 text-center">
-            <div onclick="app5s.setScheduleStatusFilter('all')" class="cursor-pointer bg-slate-50 dark:bg-slate-900/60 p-2 rounded-xl border border-slate-100 dark:border-slate-700/60 hover:bg-slate-100 transition">
-              <div class="text-xs font-mono font-black text-slate-800 dark:text-slate-100">${stats.totalRooms}</div>
-              <div class="text-[9px] text-slate-400 font-bold">Tất cả phòng</div>
+          <!-- V32b: bỏ 4 ô thống kê nhanh (trùng với bộ lọc bên dưới); thay bằng tiến độ nộp ảnh + giờ cập nhật -->
+          <div class="space-y-1">
+            <div class="flex items-center justify-between text-[11px] font-bold">
+              <span class="text-slate-700 dark:text-slate-200">Đã nộp ảnh 5S: <span class="text-emerald-700 dark:text-emerald-400">${stats.completedCount}/${stats.workingCount}</span> khu vực làm việc (${stats.complianceRate}%)</span>
+              <span id="sched-sync-time" class="text-[10px] text-slate-400 font-medium">${this.lastSyncAt ? 'Cập nhật lúc ' + this.lastSyncAt : 'Đang đồng bộ...'}</span>
             </div>
-
-            <div onclick="app5s.setScheduleStatusFilter('working')" class="cursor-pointer bg-emerald-50 dark:bg-emerald-950/40 p-2 rounded-xl border border-emerald-200 dark:border-emerald-900/40 hover:bg-emerald-100 transition">
-              <div class="text-xs font-mono font-black text-emerald-700 dark:text-emerald-400">${stats.workingCount}</div>
-              <div class="text-[9px] text-emerald-700 dark:text-emerald-400 font-bold">🟢 Làm việc</div>
-            </div>
-
-            <div onclick="app5s.setScheduleStatusFilter('idle')" class="cursor-pointer bg-slate-100 dark:bg-slate-800 p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-200 transition">
-              <div class="text-xs font-mono font-black text-slate-600 dark:text-slate-400">${stats.idleCount}</div>
-              <div class="text-[9px] text-slate-500 font-bold">⚪ Nghỉ ca</div>
-            </div>
-
-            <div onclick="app5s.setScheduleStatusFilter('pending_5s')" class="cursor-pointer bg-amber-50 dark:bg-amber-950/40 p-2 rounded-xl border border-amber-200 dark:border-amber-900/40 hover:bg-amber-100 transition">
-              <div class="text-xs font-mono font-black text-amber-700 dark:text-amber-400">${stats.overdueCount}</div>
-              <div class="text-[9px] text-amber-700 dark:text-amber-400 font-bold">🟠 Chờ nộp 5S</div>
-            </div>
+            <div class="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden"><div class="h-2.5 bg-emerald-500 transition-all duration-500" style="width:${stats.complianceRate}%"></div></div>
           </div>
 
           <!-- CẢNH BÁO CÁC PHÒNG HẾT CA CHƯA NỘP ẢNH 5S -->
@@ -4583,45 +4782,31 @@ Trân trọng cảm ơn!`);
             `}
           </div>
 
-          <!-- Bộ lọc Trạng thái hoạt động & Kiểm duyệt ảnh 5S (V8) -->
-          <div class="space-y-1.5 text-center text-xs">
-            <div class="grid grid-cols-4 gap-1">
-              <button onclick="app5s.setScheduleStatusFilter('all')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'all' ? 'bg-slate-800 text-white' : 'bg-white dark:bg-slate-800 text-slate-600 border border-slate-200 dark:border-slate-700'
-              }">Tất cả (${stats.totalRooms})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('working')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'working' ? 'bg-emerald-600 text-white' : 'bg-white dark:bg-slate-800 text-emerald-700 border border-emerald-200'
-              }">🟢 Làm việc (${stats.workingCount})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('idle')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'idle' ? 'bg-slate-600 text-white' : 'bg-white dark:bg-slate-800 text-slate-500 border border-slate-200'
-              }">⚪ Nghỉ (${stats.idleCount})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('pending_5s')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'pending_5s' ? 'bg-amber-600 text-white' : 'bg-white dark:bg-slate-800 text-amber-700 border border-amber-200'
-              }">🟠 Chưa nộp (${stats.overdueCount})</button>
-            </div>
-
-            <!-- HÀNG 2: BỘ LỌC KIỂM DUYỆT ẢNH 5S HẾT CA (V8) -->
-            <div class="grid grid-cols-4 gap-1">
-              <button onclick="app5s.setScheduleStatusFilter('pending_review')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'pending_review' ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200'
-              }">⭐ Chờ duyệt (${stats.pendingReviewCount})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('approved_5s')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'approved_5s' ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200'
-              }">🟢 Đạt chuẩn (${stats.approvedCount})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('rejected_5s')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'rejected_5s' ? 'bg-red-600 text-white shadow-2xs' : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200'
-              }">🔴 Nhắc lỗi (${stats.rejectedCount})</button>
-
-              <button onclick="app5s.setScheduleStatusFilter('all_submitted')" class="py-1.5 px-1 rounded-xl font-bold transition text-[10px] ${
-                statusFilter === 'all_submitted' ? 'bg-slate-800 text-white shadow-2xs' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200'
-              }">📸 Đã nộp (${stats.allSubmittedCount})</button>
-            </div>
-          </div>
+          <!-- Bộ lọc Trạng thái hoạt động & Kiểm duyệt ảnh 5S (V32b: số to, nhãn rõ, bấm để xem danh sách) -->
+          ${(() => {
+            const chip = (id, label, n, on, off) => `
+              <button onclick="app5s.setScheduleStatusFilter('${id}')" aria-pressed="${statusFilter === id}" class="py-1.5 px-1 rounded-xl transition flex flex-col items-center justify-center leading-tight border ${statusFilter === id ? on + ' border-transparent shadow-xs' : 'bg-white dark:bg-slate-800 ' + off}">
+                <span class="text-base font-black font-mono">${n}</span>
+                <span class="text-[9.5px] font-bold">${label}</span>
+              </button>`;
+            return `
+              <div class="space-y-1">
+                <div class="text-[10px] font-bold text-slate-500 px-0.5">Hoạt động khu vực</div>
+                <div class="grid grid-cols-4 gap-1">
+                  ${chip('all', 'Tất cả', stats.totalRooms, 'bg-slate-800 text-white', 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700')}
+                  ${chip('working', 'Làm việc', stats.workingCount, 'bg-emerald-600 text-white', 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800')}
+                  ${chip('idle', 'Nghỉ', stats.idleCount, 'bg-slate-600 text-white', 'text-slate-500 border-slate-200 dark:border-slate-700')}
+                  ${chip('pending_5s', 'Chưa nộp', stats.overdueCount, 'bg-amber-600 text-white', 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800')}
+                </div>
+                <div class="text-[10px] font-bold text-slate-500 px-0.5 pt-1">Ảnh 5S đã nộp</div>
+                <div class="grid grid-cols-4 gap-1">
+                  ${chip('all_submitted', 'Đã nộp', stats.allSubmittedCount, 'bg-slate-800 text-white', 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700')}
+                  ${chip('pending_review', 'Chờ duyệt', stats.pendingReviewCount, 'bg-indigo-600 text-white', 'text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800')}
+                  ${chip('approved_5s', 'Đạt chuẩn', stats.approvedCount, 'bg-emerald-600 text-white', 'text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800')}
+                  ${chip('rejected_5s', 'Nhắc lỗi', stats.rejectedCount, 'bg-red-600 text-white', 'text-red-700 dark:text-red-300 border-red-200 dark:border-red-800')}
+                </div>
+              </div>`;
+          })()}
         </div>
 
         <!-- DANH SÁCH CÁC VỊ TRÍ LÀM VIỆC & PHÂN CÔNG NHÂN SỰ -->
@@ -4744,7 +4929,7 @@ Trân trọng cảm ơn!`);
                         
                         <div class="grid grid-cols-3 gap-2 items-center">
                           <div class="col-span-1 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 h-20 bg-slate-100 dark:bg-slate-900">
-                            <img loading="lazy" decoding="async" src="${s5.photo}" class="w-full h-full object-cover cursor-pointer hover:opacity-90 transition" onclick="app5s.viewLargePhoto('${s5.photo}', '${r.name}', ${r.department_id})">
+                            <img loading="lazy" decoding="async" src="${s5.thumb || s5.photo}" class="w-full h-full object-cover cursor-pointer hover:opacity-90 transition" onclick="app5s.viewLargePhoto('${s5.photo}', '${r.name}', ${r.department_id})">
                           </div>
                           <div class="col-span-2 text-xs space-y-1">
                             <div class="text-[11px] text-slate-600 dark:text-slate-300 italic line-clamp-2">"${s5.notes || 'Đã làm sạch sẽ, sắp xếp ngăn nắp.'}"</div>
@@ -4817,7 +5002,7 @@ Trân trọng cảm ơn!`);
     const depts = this.getSortedDepartments();
     const rooms = this.data.rooms;
     const user = this.getCurrentUser();
-    const userName = (user && user.name) ? user.name : 'Vũ Bá Đạt';
+    const userName = (user && user.name) ? user.name : 'Cán bộ 5S';
     const userTitle = (user && (user.title || user.role_title || user.position)) ? (user.title || user.role_title || user.position) : 'Cán bộ 5S';
     const initial = userName.split(' ').pop().charAt(0) || 'Đ';
     const shortName = userName.split(' ').slice(-2).join(' ') || userName;
@@ -4843,7 +5028,7 @@ Trân trọng cảm ơn!`);
                     ${userName}
                   </h2>
                   <span class="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 shrink-0">
-                    ${user ? user.code : 'BV-345'}
+                    ${user ? user.code : ''}
                   </span>
                 </div>
                 <div class="text-[10px] text-slate-500 dark:text-slate-400 flex items-center space-x-1.5 mt-0.5 truncate">
@@ -4887,7 +5072,7 @@ Trân trọng cảm ơn!`);
               ` : ''}
             </button>
 
-            <button onclick="app5s.openFeedbackModal()" title="Góp ý trực tiếp cho Admin (Vũ Đạt)" class="py-1.5 px-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold text-[10.5px] flex items-center justify-center space-x-1 border border-emerald-200 dark:border-emerald-800/80 transition">
+            <button onclick="app5s.openFeedbackModal()" title="Góp ý trực tiếp cho Ban Quản trị 5S" class="py-1.5 px-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold text-[10.5px] flex items-center justify-center space-x-1 border border-emerald-200 dark:border-emerald-800/80 transition">
               <i data-lucide="message-square-plus" class="w-3.5 h-3.5 text-emerald-600"></i>
               <span class="truncate">Góp Ý</span>
             </button>
@@ -5100,7 +5285,7 @@ Trân trọng cảm ơn!`);
                   return `
                     <div class="bg-white dark:bg-slate-800 p-2 rounded-xl border border-amber-200 dark:border-amber-800 flex items-center justify-between text-xs">
                       <div class="flex items-center space-x-2">
-                        ${a.after_photo ? `<img loading="lazy" decoding="async" src="${a.after_photo}" class="w-10 h-10 object-cover rounded-lg shrink-0">` : ''}
+                        ${a.after_photo ? `<img loading="lazy" decoding="async" src="${a.thumb || a.after_photo}" class="w-10 h-10 object-cover rounded-lg shrink-0">` : ''}
                         <div>
                           <div class="font-bold text-slate-800 dark:text-slate-100">${d.name}</div>
                           <div class="text-[10px] text-slate-400">${r.name} • ${a.audit_time}</div>
@@ -5340,7 +5525,7 @@ Trân trọng cảm ơn!`);
     const currentDeptId = parseInt(this.newAuditState.deptId) || sortedDepts[0].id;
     const sortedRooms = this.getSortedRooms(currentDeptId);
     const user = this.getCurrentUser();
-    const userName = (user && user.name) ? user.name : 'Vũ Bá Đạt';
+    const userName = (user && user.name) ? user.name : 'Cán bộ 5S';
     const userTitle = (user && (user.title || user.role_title || user.position)) ? (user.title || user.role_title || user.position) : 'Cán bộ 5S';
 
     const totalScore = Object.values(this.newAuditState.scores).reduce((a, b) => a + b, 0);
@@ -5624,7 +5809,7 @@ Trân trọng cảm ơn!`);
         const roomId = this.newAuditState.roomId || 34;
         const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng y tế', department_id: this.newAuditState.deptId || 8 };
         const dept = (this.data.departments || []).find(d => d.id == (room.department_id || this.newAuditState.deptId || 8)) || { name: 'Khoa phòng' };
-        const user = this.getCurrentUser() || { name: 'Cán bộ kiểm tra', code: 'BV-345' };
+        const user = this.getCurrentUser() || { name: 'Cán bộ kiểm tra', code: '' };
 
         this.stamp5SWatermark(canvas, {
           deptName: dept.name,
@@ -5633,7 +5818,7 @@ Trân trọng cảm ơn!`);
           shiftName: this.newAuditState.shift || 'Phiếu kiểm tra 5S'
         });
 
-        const stampedUrl = canvas.toDataURL('image/jpeg', 0.68);
+        const stampedUrl = this.encodePhoto ? this.encodePhoto(canvas) : canvas.toDataURL('image/jpeg', 0.68);
         this.newAuditState.afterPhoto = stampedUrl;
         this.render();
         this.showToast('✅ Đã tải và đóng dấu ngày giờ thực tế vào ảnh thành công!');
@@ -5680,7 +5865,7 @@ Trân trọng cảm ơn!`);
 
     const totalScore = Object.values(this.newAuditState.scores).reduce((a, b) => a + b, 0);
     const user = this.getCurrentUser();
-    const inspectorName = user ? user.name : 'Vũ Bá Đạt';
+    const inspectorName = user ? user.name : 'Cán bộ 5S';
     const inspectorRole = user ? (user.title || user.role_title || 'Cán bộ 5S') : 'Cán bộ 5S';
 
     let rating = 'Xuất sắc';
@@ -6695,7 +6880,7 @@ Trân trọng cảm ơn!`);
 
     // Lọc theo ngày
     // V31: mọi ảnh 5S đã gửi của ĐÚNG ngày đang xem (mỗi khu vực 1 thẻ, kèm số lần nộp), giờ theo máy chủ
-    let dateAudits = this.buildHistoryDay ? this.buildHistoryDay(targetDate) : audits.filter(a => a.audit_date === targetDate);
+    let dateAudits = this.buildHistoryList ? this.buildHistoryList() : (this.buildHistoryDay ? this.buildHistoryDay(targetDate) : audits.filter(a => a.audit_date === targetDate));
     // Nếu chưa có audit ngày này mà có trong schedules room post_shift_5s, đồng bộ vào
     if (!this.buildHistoryDay && targetDate === this.getTodayDateString()) {
       const roomSchedules = (this.data.schedules && this.data.schedules.rooms_schedule) || [];
@@ -6777,6 +6962,7 @@ Trân trọng cảm ơn!`);
               </select>
             </div>
           </div>
+          ${this.renderHistoryPresets ? this.renderHistoryPresets() : ''}
         </div>
 
         <!-- BỘ LỌC TRẠNG THÁI: TẤT CẢ / CHỜ CHẤM / ĐẠT CHUẨN / CẦN SỬA (BỎ 100Đ) -->
@@ -6822,17 +7008,21 @@ Trân trọng cảm ơn!`);
           ${filteredAudits.length === 0 ? `
             <div class="p-8 text-center bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 text-xs text-slate-400 space-y-2">
               <i data-lucide="inbox" class="w-8 h-8 mx-auto text-slate-300"></i>
-              <div>Không tìm thấy dữ liệu ảnh 5S nào vào ngày <strong>${targetDate}</strong> theo bộ lọc này.</div>
+              <div>${this.historyLoading ? '⏳ Đang tải ảnh 5S từ máy chủ...' : `Không tìm thấy dữ liệu ảnh 5S nào ${this.historyRangeLabel ? this.historyRangeLabel() : 'vào ngày <strong>' + targetDate + '</strong>'} theo bộ lọc này.`}</div>
               <button onclick="app5s.setHistoryDate('${this.getTodayDateString()}'); app5s.setHistoryDeptFilter('all'); app5s.setHistoryStatusFilter('all')" class="px-3 py-1 bg-emerald-600 text-white rounded-xl text-xs font-bold">Về Hôm Nay</button>
             </div>
-          ` : filteredAudits.map(a => {
+          ` : filteredAudits.slice(0, this.historyLimit || 30).map((a, idx, shown) => {
             const dept = depts.find(d => d.id == a.department_id) || { name: 'Chưa xác định' };
             const room = rooms.find(r => r.id == a.room_id) || { name: 'Buồng bệnh' };
             const isPending = (a.status === 'pending' || a.status === 'submitted');
             const isApproved = (a.status === 'approved');
             const isRejected = (a.status === 'rejected');
+            // V32b: xem nhiều ngày => tiêu đề từng ngày
+            const multiDay = this.historyRange && this.historyRange.from !== this.historyRange.to;
+            const dayHead = multiDay && (idx === 0 || shown[idx - 1].audit_date !== a.audit_date)
+              ? `<div class="pt-2 text-xs font-black text-emerald-700 dark:text-emerald-400">📅 ${this.historyDayTitle ? this.historyDayTitle(a.audit_date, filteredAudits) : a.audit_date}</div>` : '';
 
-            return `
+            return dayHead + `
               <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-3">
                 <div class="flex items-start justify-between border-b border-slate-100 dark:border-slate-700/60 pb-2.5">
                   <div>
@@ -6869,7 +7059,7 @@ Trân trọng cảm ơn!`);
                 <!-- ẢNH MINH CHỨNG 5S -->
                 ${a.after_photo ? `
                   <div onclick="app5s.openReviewForDate(${a.room_id}, '${a.audit_date}')" class="cursor-pointer relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 group bg-black/5 hover:border-emerald-400 transition">
-                    <img loading="lazy" decoding="async" src="${a.after_photo}" class="w-full h-44 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
+                    <img loading="lazy" decoding="async" src="${a.thumb || a.after_photo}" class="w-full h-44 object-cover rounded-xl" alt="Ảnh minh chứng 5S">
                     <div class="absolute inset-0 bg-black/20 group-hover:bg-black/40 transition flex items-center justify-center opacity-0 group-hover:opacity-100">
                       <span class="bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-white font-bold text-xs px-3 py-1.5 rounded-xl shadow-lg flex items-center space-x-1">
                         <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
@@ -6951,6 +7141,10 @@ Trân trọng cảm ơn!`);
               </div>
             `;
           }).join('')}
+          ${filteredAudits.length > (this.historyLimit || 30) ? `
+            <button onclick="app5s.historyLimit = (app5s.historyLimit || 30) + 30; app5s.render(true)" class="w-full py-2.5 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold">
+              Xem thêm ${Math.min(30, filteredAudits.length - (this.historyLimit || 30))} ảnh (đang hiện ${this.historyLimit || 30}/${filteredAudits.length})
+            </button>` : ''}
         </div>
       </div>
     `;
@@ -6998,22 +7192,25 @@ Trân trọng cảm ơn!`);
           </div>
         </div>
 
-        <!-- THÔNG TIN HỖ TRỢ KỸ THUẬT & BẢN QUYỀN HỆ THỐNG (V12) -->
+        <!-- THÔNG TIN HỖ TRỢ KỸ THUẬT & QUẢN TRỊ HỆ THỐNG BỆNH VIỆN (V32) -->
+        ${(() => {
+          const meta = this.getHospitalMeta();
+          return `
         <div class="bg-gradient-to-br from-slate-900 to-indigo-950 text-white rounded-2xl p-4 border border-indigo-500/40 shadow-sm space-y-3">
           <div class="flex items-center justify-between border-b border-indigo-700/60 pb-2">
             <div class="flex items-center space-x-2">
               <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
-              <h3 class="text-xs font-bold uppercase tracking-wider text-white">Bản Quyền & Hỗ Trợ Kỹ Thuật</h3>
+              <h3 class="text-xs font-bold uppercase tracking-wider text-white">Quản Trị &amp; Hỗ Trợ Kỹ Thuật</h3>
             </div>
             <span class="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full font-bold">
-              Phát triển bởi Vũ Đạt
+              v${meta.appVersion}
             </span>
           </div>
           <div class="space-y-1.5 text-xs text-slate-200">
-            <div>Phát triển bởi: <strong class="text-white font-bold">Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</strong></div>
-            <div>Đơn vị: <strong class="text-emerald-300 font-black">Bệnh viện Vĩnh Phúc VPI</strong></div>
-            <div>Email hỗ trợ: <a href="mailto:vudatxq@gmail.com" class="text-indigo-300 hover:underline font-mono font-bold">vudatxq@gmail.com</a></div>
-            <div>Hotline trực tiếp: <a href="tel:+84916306115" class="text-emerald-300 hover:underline font-mono font-bold">+84916306115</a></div>
+            <div>Hệ thống: <strong class="text-white font-bold">${meta.copyright}</strong></div>
+            <div>Đơn vị quản trị: <strong class="text-emerald-300 font-black">${meta.adminUnit}</strong></div>
+            <div>Email hỗ trợ: <a href="mailto:${meta.supportEmail}" class="text-indigo-300 hover:underline font-mono font-bold">${meta.supportEmail}</a></div>
+            <div>Hotline nội bộ: ${meta.hotlineHref ? `<a href="${meta.hotlineHref}" class="text-emerald-300 hover:underline font-mono font-bold">${meta.hotline}</a>` : `<strong class="text-emerald-300">${meta.hotline}</strong>`}</div>
           </div>
           <div class="grid grid-cols-2 gap-2 pt-1">
             <button onclick="app5s.openFeedbackModal()" class="py-2.5 px-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 transition">
@@ -7025,7 +7222,13 @@ Trân trọng cảm ơn!`);
               <span>Hộp Thư Admin (${(this.data.admin_messages || []).length})</span>
             </button>
           </div>
-        </div>
+          ${this.isHospitalLeaderOrSupervisor() ? `
+          <button onclick="app5s.openHospitalSupportConfigModal()" class="w-full py-2 px-3 bg-emerald-600/80 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 transition">
+            <i data-lucide="settings" class="w-3.5 h-3.5"></i>
+            <span>Chỉnh sửa Email / Hotline / Chữ ký Bệnh viện</span>
+          </button>` : ''}
+        </div>`;
+        })()}
 
         <!-- Quản Trị Dữ Liệu & Khôi phục -->
         <div class="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700 shadow-xs space-y-3">
@@ -7423,7 +7626,7 @@ Trân trọng cảm ơn!`);
           </div>
           <div>
             <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Cán bộ / Điều dưỡng / KTV phụ trách</label>
-            <input type="text" id="modal-room-person" placeholder="Ví dụ: KTV. Vũ Bá Đạt" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-slate-900 dark:text-white">
+            <input type="text" id="modal-room-person" placeholder="Ví dụ: ĐD. Nguyễn Văn A" class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 text-slate-900 dark:text-white">
           </div>
           <button onclick="app5s.saveNewRoom()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl shadow-xs transition">
             Lưu Khu Vực Làm Việc Mới
@@ -7950,7 +8153,8 @@ Trân trọng cảm ơn!`);
   deleteAccount(code) {
     const s = this.data.staff.find(x => x.code === code);
     if (!s) return;
-    if (s.code === 'BV-345') {
+    const rootCodes = (typeof REVIEW_POLICY !== 'undefined' && REVIEW_POLICY.ADMIN_CODES) || ['ADMIN-VPI'];
+    if (rootCodes.includes(String(s.code || '').toUpperCase())) {
       alert('Không thể xóa tài khoản Quản trị viên chính!');
       return;
     }
@@ -8203,8 +8407,8 @@ Trân trọng cảm ơn!`);
               ${user ? (user.name || 'Đ').split(' ').pop().charAt(0) : '?'}
             </div>
             <div>
-              <div class="font-bold text-slate-900 dark:text-white">${user ? user.name : 'Vũ Bá Đạt'}</div>
-              <div class="text-[10px] text-slate-500">${user ? (user.title || user.role_title || 'Cán bộ 5S') : 'Cán bộ 5S'} • Mã: ${user ? user.code : 'BV-345'}</div>
+              <div class="font-bold text-slate-900 dark:text-white">${user ? user.name : 'Cán bộ 5S'}</div>
+              <div class="text-[10px] text-slate-500">${user ? (user.title || user.role_title || 'Cán bộ 5S') : 'Cán bộ 5S'} • Mã: ${user ? user.code : ''}</div>
             </div>
           </div>
 
@@ -8280,6 +8484,7 @@ Trân trọng cảm ơn!`);
       if (res && res.token) {
         this.authToken = res.token;
         try { localStorage.setItem(TOKEN_KEY, res.token); } catch (e) {}
+        if (window.VPI_5S_NATIVE) window.VPI_5S_NATIVE.persistNativeToken(TOKEN_KEY, res.token);
       }
       this.mustChangePassword = false;
       this.closeModal();
@@ -8335,7 +8540,7 @@ Trân trọng cảm ơn!`);
               <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">Tên đăng nhập (Mã nhân viên) *</label>
               <div class="relative">
                 <i data-lucide="user" class="w-4 h-4 absolute left-3 top-3 text-slate-400"></i>
-                <input type="text" id="login-username" placeholder="Ví dụ: BV-345 hoặc BV-002..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 dark:text-white font-bold font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none" required>
+                <input type="text" id="login-username" placeholder="Ví dụ: BV-002 hoặc mã nhân viên..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-900 dark:text-white font-bold font-mono focus:ring-2 focus:ring-emerald-500 focus:outline-none" required>
               </div>
             </div>
 
@@ -8369,15 +8574,24 @@ Trân trọng cảm ơn!`);
             </button>
           </form>
 
-          <!-- THÔNG TIN HỖ TRỢ & BẢN QUYỀN (TÁC GIẢ: VŨ ĐẠT) -->
-          <div class="pt-3 border-t border-slate-200 dark:border-slate-700 text-center space-y-1">
+          <!-- THÔNG TIN HỖ TRỢ & CHÍNH SÁCH BẢO MẬT BỆNH VIỆN (V32) -->
+          ${(() => {
+            const meta = this.getHospitalMeta();
+            return `
+          <div class="pt-3 border-t border-slate-200 dark:border-slate-700 text-center space-y-1.5">
             <div class="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-              Phát triển bởi <strong class="text-slate-800 dark:text-slate-200">Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</strong> • Hotline: <a href="tel:0916306115" class="text-emerald-600 font-bold hover:underline">+84916306115</a>
+              <strong class="text-slate-800 dark:text-slate-200">${meta.copyright}</strong>
             </div>
             <div class="text-[9.5px] text-slate-400">
-              Email: <span class="font-mono text-slate-500">vudatxq@gmail.com</span> • Bệnh viện VPI
+              ${meta.adminUnit} • Email: <span class="font-mono text-slate-500">${meta.supportEmail}</span>
             </div>
-          </div>
+            <div class="text-[9.5px] text-slate-400 flex items-center justify-center gap-2">
+              <a href="${meta.privacyUrl}" target="_blank" rel="noopener" class="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold">Chính sách bảo mật</a>
+              <span>•</span>
+              <a href="${meta.supportUrl}" target="_blank" rel="noopener" class="text-emerald-600 dark:text-emerald-400 hover:underline font-semibold">Hỗ trợ kỹ thuật</a>
+            </div>
+          </div>`;
+          })()}
         </div>
       </div>
     `;
@@ -8455,6 +8669,7 @@ Trân trọng cảm ơn!`);
 
     this.authToken = res.token;
     try { localStorage.setItem(TOKEN_KEY, res.token); } catch (e) {}
+    if (window.VPI_5S_NATIVE) window.VPI_5S_NATIVE.persistNativeToken(TOKEN_KEY, res.token);
     this.mustChangePassword = !!res.must_change;
 
     // Đảm bảo tài khoản vừa đăng nhập có trong danh sách (trước khi tải xong dữ liệu)
@@ -8516,6 +8731,7 @@ Trân trọng cảm ơn!`);
       localStorage.removeItem(OUTBOX_KEY);
       localStorage.removeItem('vpi_5s_auth_session');
     } catch (e) {}
+    if (window.VPI_5S_NATIVE) window.VPI_5S_NATIVE.persistNativeToken(TOKEN_KEY, null);
     this.data.auth = { isLoggedIn: false, currentUserId: null, locationMode: (this.data.auth && this.data.auth.locationMode) || 'internal' };
     this.saveData(false);
     this.render();
@@ -9005,7 +9221,7 @@ Trân trọng cảm ơn!`);
 
           <div>
             <label class="block font-bold text-slate-700 dark:text-slate-300 mb-1">📞 Số điện thoại liên hệ / Hotline cá nhân:</label>
-            <input type="tel" id="profile-phone-input" value="${user.phone || ''}" placeholder="Nhập số điện thoại di động (VD: 0916306115)..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500">
+            <input type="tel" id="profile-phone-input" value="${user.phone || ''}" placeholder="Nhập số điện thoại di động..." class="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-emerald-500">
           </div>
 
           <button onclick="app5s.saveUserProfile()" class="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs transition flex items-center justify-center space-x-1.5 shadow-xs">
@@ -9064,19 +9280,16 @@ Trân trọng cảm ơn!`);
   }
 
   _deprecated_openSwitchAccountModal() {
+    // V32: Đã gỡ bỏ hoàn toàn tính năng chuyển tài khoản mẫu không cần mật khẩu
+    this.openUserProfileModal();
+  }
+
+  __removed_legacy_switch_stub() {
     const currentUser = this.getCurrentUser();
-    const currentCode = currentUser ? currentUser.code : 'BV-345';
+    const currentCode = currentUser ? currentUser.code : '';
     const isSup = this.isUserManagerOrSupervisor();
     const currentDept = (this.data.departments || []).find(d => d.id == this.getUserDepartmentId());
-
-    const accounts = [
-      { code: 'BV-345', name: 'KTV. Vũ Bá Đạt', role: 'Cán bộ Giám sát 5S Toàn Viện & KTV Trưởng CĐHA', dept: 'Khoa CĐHA & Toàn viện', type: 'supervisor' },
-      { code: 'BV-101', name: 'ThS. BSCKII. Phạm Quỳnh Hưng', role: 'Trưởng ban Chỉ đạo 5S / Ban Giám Đốc', dept: 'Ban Giám Đốc & Toàn viện', type: 'supervisor' },
-      { code: 'BV-115', name: 'KTV. Trần Văn Chung', role: 'Kỹ thuật viên CĐHA (Tài khoản cá nhân)', dept: 'Khoa Chẩn đoán Hình ảnh', type: 'staff', deptId: 8 },
-      { code: 'BV-104', name: 'ĐD. Lê Văn Minh', role: 'Điều dưỡng viên Cấp cứu (Tài khoản cá nhân)', dept: 'Khoa Cấp cứu', type: 'staff', deptId: 1 },
-      { code: 'BV-102', name: 'BSCKII. Nguyễn Văn Toàn', role: 'Trưởng Khoa Ngoại (Tài khoản cá nhân)', dept: 'Khoa Ngoại Tổng hợp', type: 'staff', deptId: 4 },
-      { code: 'BV-117', name: 'DS. Nguyễn Bích Ngọc', role: 'Dược sĩ Kho Dược (Tài khoản cá nhân)', dept: 'Khoa Dược', type: 'staff', deptId: 15 }
-    ];
+    const accounts = [];
 
     const modalHtml = `
       <div class="p-5 space-y-4 max-h-[85vh] overflow-y-auto no-scrollbar">
@@ -9098,7 +9311,7 @@ Trân trọng cảm ơn!`);
         <div class="p-3 rounded-2xl ${isSup ? 'bg-indigo-50 border border-indigo-200 text-indigo-900' : 'bg-amber-50 border border-amber-200 text-amber-900'} text-xs space-y-1">
           <div class="font-bold flex items-center space-x-1.5">
             <i data-lucide="${isSup ? 'shield-check' : 'user'}" class="w-4 h-4"></i>
-            <span>Tài khoản hiện tại: ${currentUser ? currentUser.name : 'Vũ Bá Đạt'} (${currentCode})</span>
+            <span>Tài khoản hiện tại: ${currentUser ? currentUser.name : 'Cán bộ 5S'} (${currentCode})</span>
           </div>
           <div class="text-[11px] leading-relaxed">
             Quyền hạn: <strong>${isSup ? '🛡️ Ban Giám Sát / Quản Lý: Được xem và duyệt ảnh 5S toàn bộ 20 khoa phòng.' : `🔒 Tài khoản nội bộ ${currentDept ? currentDept.name : 'Khoa'}: Chỉ xem ảnh 5S của khoa mình.`}</strong>
@@ -9425,7 +9638,7 @@ Trân trọng cảm ơn!`);
     }
     const rs = rsCheck;
     const room = (this.data.rooms || []).find(r => r.id == roomId) || { name: 'Buồng phòng' };
-    const user = this.getCurrentUser() || { name: 'KTV. Vũ Bá Đạt', code: 'BV-345', title: 'Cán bộ Giám sát 5S' };
+    const user = this.getCurrentUser() || { name: 'Cán bộ Giám sát 5S', code: '', title: 'Cán bộ Giám sát 5S' };
     const result = this.currentEvaluationResult; // 'pass' or 'fail'
     const notesInput = document.getElementById('eval-notes-input');
     const issueInput = document.getElementById('eval-issue-input');
@@ -10246,12 +10459,12 @@ Trân trọng cảm ơn!`);
             <td>
               <div class="bold">CÁN BỘ GIÁM SÁT 5S TOÀN VIỆN</div>
               <div style="font-style: italic; font-size: 11px; margin-bottom: 45px;">(Ký và ghi rõ họ tên)</div>
-              <div class="bold">KTV. Vũ Bá Đạt</div>
+              <div class="bold">${this.getHospitalMeta().officerSigner}</div>
             </td>
             <td>
               <div class="bold">TRƯỞNG BAN CHỈ ĐẠO 5S BỆNH VIỆN</div>
               <div style="font-style: italic; font-size: 11px; margin-bottom: 45px;">(Ký, ghi rõ họ tên và đóng dấu)</div>
-              <div class="bold">ThS. BSCKII. Phạm Quỳnh Hưng</div>
+              <div class="bold">${this.getHospitalMeta().directorSigner}</div>
             </td>
           </tr>
         </table>
@@ -10532,7 +10745,8 @@ Trân trọng cảm ơn!`);
   // - pullStateFromServer(): chỉ tải các bản ghi mới kể từ lần trước
   // =========================================================================
   apiUrl(path) {
-    return '/api/' + path;
+    const base = (typeof window !== 'undefined' && window.VPI_5S_NATIVE && window.VPI_5S_NATIVE.getApiBaseUrl()) || '';
+    return base + '/api/' + path;
   }
 
   async apiFetch(path, options = {}) {
@@ -10555,6 +10769,7 @@ Trân trọng cảm ơn!`);
   handleSessionExpired(message) {
     this.authToken = null;
     try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem('vpi_5s_auth_session'); } catch (e) {}
+    if (window.VPI_5S_NATIVE) window.VPI_5S_NATIVE.persistNativeToken(TOKEN_KEY, null);
     if (this.data.auth && this.data.auth.isLoggedIn) {
       this.data.auth = { isLoggedIn: false, currentUserId: null, locationMode: (this.data.auth && this.data.auth.locationMode) || 'internal' };
       this.closeModal();
@@ -10847,12 +11062,48 @@ Trân trọng cảm ơn!`);
     return out;
   }
 
+  // V32b: thay đổi trên máy chưa gửi được lên máy chủ => áp lại lên dữ liệu vừa tải để không bị ghi đè trên màn hình
+  reapplyPendingOutbox() {
+    (this.outbox || []).forEach(op => {
+      if (!op || !op.c) return;
+      if (op.c === 'singleton') {
+        const s = SYNC_SINGLETONS[op.k];
+        if (s && op.d !== null && op.d !== undefined) s.set(this.data, op.d);
+        return;
+      }
+      const def = SYNC_COLLECTIONS[op.c];
+      if (!def) return;
+      let arr = def.get(this.data);
+      if (!Array.isArray(arr)) { arr = []; def.set(this.data, arr); }
+      const d = op.d ? JSON.parse(JSON.stringify(op.d)) : null;
+      if (d) delete d.password;
+      const i = arr.findIndex(x => def.key(x) === op.k);
+      if (!d) { if (i >= 0) arr.splice(i, 1); }
+      else if (i >= 0) arr[i] = d;
+      else arr.unshift(d);
+    });
+  }
+
+  // V32b: lưu dữ liệu vào bộ nhớ máy; trả về false nếu bộ nhớ đầy (khi đó lần mở App sau sẽ tải lại toàn bộ từ máy chủ)
+  saveLocalSnapshot() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+      return true;
+    } catch (e) {
+      try { localStorage.removeItem(DATA_VER_KEY); } catch (e2) {}
+      return false;
+    }
+  }
+
   async pullStateFromServer(force = false) {
     if (!this.authToken) return false;
+    let stored = false;
     try {
       if (this.outbox.length) {
         await this.flushOutbox();
-        if (this.outbox.length) return false; // còn thay đổi chưa gửi được => chưa tải để tránh mất dữ liệu
+        // V32b: còn thay đổi chưa gửi được (VD ảnh lỗi mạng) vẫn TẢI dữ liệu mới của toàn viện;
+        // thay đổi đang chờ được giữ nguyên và áp lại lên dữ liệu vừa tải (trước đây dừng hẳn việc tải
+        // => máy không thấy ảnh các khoa khác gửi lên cho tới khi ảnh của mình gửi xong)
       }
       const full = force || this.needFullPull || !this.syncVersion;
       const since = full ? 0 : Math.max(0, this.syncVersion - 50);
@@ -10877,6 +11128,7 @@ Trân trọng cảm ơn!`);
         this.applyServerRecords(res);
         this.normalizeData();
         if (typeof this.handleDataResetMarker === 'function') this.handleDataResetMarker(!!res.full);
+        this.reapplyPendingOutbox();
         this.syncSnapshot = this.buildSyncSnapshot(this.data);
         // Admin/Ban chỉ đạo: tự đưa cấu hình bệnh viện lên máy chủ nếu máy chủ chưa có
         if (res.full && this.missingSingletons && this.missingSingletons.length && this.isHospitalLeaderOrSupervisor()) {
@@ -10887,7 +11139,7 @@ Trân trọng cảm ơn!`);
           this.scheduleFlush();
         }
         this.missingSingletons = [];
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data)); } catch (e) {}
+        stored = this.saveLocalSnapshot();
         this.persistToIndexedDb(this.data);
         this.validateSession();
         if (force || !this.isUserBusy()) {
@@ -10897,8 +11149,18 @@ Trân trọng cảm ơn!`);
         }
       }
       this.needFullPull = false;
+      try { const t = this.nowServer ? this.nowServer() : new Date(); this.lastSyncAt = [t.getHours(), t.getMinutes(), t.getSeconds()].map(n => String(n).padStart(2, '0')).join(':'); const el = document.getElementById('sched-sync-time'); if (el) el.textContent = 'Cập nhật lúc ' + this.lastSyncAt; } catch (e) {}
+      // V32b FIX mất ảnh khi tải lại App: chỉ ghi nhận "đã đồng bộ tới phiên bản X" khi dữ liệu trên máy đã lưu được
+      // (trước đây bộ nhớ trình duyệt điện thoại đầy => dữ liệu không lưu nhưng phiên bản vẫn tăng => mở lại App
+      //  chỉ tải phần thay đổi mới, các ảnh đã gửi trước đó không bao giờ được tải lại)
+      let consistentBefore = false;
+      try { consistentBefore = localStorage.getItem(DATA_VER_KEY) === String(this.syncVersion); } catch (e) {}
       this.syncVersion = res.version || this.syncVersion;
       try { localStorage.setItem(SYNC_VERSION_KEY, String(this.syncVersion)); } catch (e) {}
+      try {
+        if (changed ? stored : consistentBefore) localStorage.setItem(DATA_VER_KEY, String(this.syncVersion));
+        else localStorage.removeItem(DATA_VER_KEY);
+      } catch (e) {}
       return true;
     } catch (err) {
       this.syncFailCount = Math.min((this.syncFailCount || 0) + 1, 5);

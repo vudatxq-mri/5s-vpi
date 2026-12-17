@@ -6,7 +6,9 @@ Biến môi trường bắt buộc:
   SUPABASE_SECRET_KEY  sb_secret_...  (hoặc khóa service_role eyJ... kiểu cũ)
   APP_SECRET           chuỗi ngẫu nhiên dài để ký phiên đăng nhập
 Tùy chọn:
-  RETENTION_DAYS       số ngày dữ liệu phiếu / lịch được tải về app (mặc định 90)
+  ADMIN_CODES          danh sách mã tài khoản Admin chính, cách nhau dấu phẩy (mặc định: ADMIN-VPI)
+  ALLOWED_ORIGINS      các tên miền bổ sung được phép gọi API cross-origin (cách nhau dấu phẩy)
+  RETENTION_DAYS       số ngày dữ liệu phiếu / lịch được tải về app (mặc định 45)
 """
 import base64
 import datetime as _dt
@@ -35,7 +37,23 @@ MAX_PHOTO_BYTES = 3 * 1024 * 1024
 PAGE = 1000                          # Supabase trả tối đa 1000 dòng / lần
 PHOTO_BUCKET = 'photos'
 
-ADMIN_CODES = {'BV-345'}
+DEFAULT_ADMIN_CODES = {'ADMIN-VPI'}
+
+# Origin mặc định cho ứng dụng Mobile đóng gói bằng Capacitor (iOS & Android)
+NATIVE_APP_ORIGINS = {
+    'capacitor://localhost',
+    'ionic://localhost',
+    'https://localhost',
+    'http://localhost',
+}
+
+
+def get_admin_codes():
+    raw = env('ADMIN_CODES', '')
+    if not raw:
+        return set(DEFAULT_ADMIN_CODES)
+    codes = {norm_code(x) for x in raw.split(',') if norm_code(x)}
+    return codes or set(DEFAULT_ADMIN_CODES)
 
 ALLOWED_COLLECTIONS = {'departments', 'rooms', 'staff', 'audits', 'department_evaluations',
                        'admin_messages', 'rooms_schedule', 'singleton'}
@@ -285,7 +303,7 @@ def find_staff_by_login(username):
 # Người dùng & quyền (đồng bộ với logic V26 trong app.js)
 # ---------------------------------------------------------------------------
 def is_admin(u):
-    return norm_code(u.get('code')) in ADMIN_CODES or u.get('role') == 'admin' or u.get('is_admin') is True
+    return norm_code(u.get('code')) in get_admin_codes() or u.get('role') == 'admin' or u.get('is_admin') is True
 
 
 def can_review(u):
@@ -535,6 +553,10 @@ def check_op(u, op, existing, rooms_cache, password_updates):
         d.pop('_auto', None)
         if isinstance(d.get('post_shift_5s'), dict) and 'photo_hidden' in d['post_shift_5s']:
             d['post_shift_5s'] = {k2: v2 for k2, v2 in d['post_shift_5s'].items() if k2 != 'photo_hidden'}
+        # V32b: ảnh thu nhỏ chỉ nhận đường dẫn kho ảnh máy chủ
+        if isinstance(d.get('post_shift_5s'), dict) and d['post_shift_5s'].get('thumb') \
+                and not is_storage_url(d['post_shift_5s'].get('thumb')):
+            d['post_shift_5s'] = dict(d['post_shift_5s'], thumb='')
         ex_post = (existing or {}).get('post_shift_5s') or None
         in_post = d.get('post_shift_5s') or None
         # Bản ghi trống (không ảnh, không có dấu "xóa có chủ đích") không được ghi đè ảnh đã nộp từ máy khác
@@ -751,9 +773,9 @@ def delete_all_photos(deadline):
 
 
 def reset_5s_data(u, confirm):
-    # V29d: chỉ tài khoản Admin chính (ADMIN_CODES), không cấp cho tài khoản được gán vai trò admin
-    if norm_code(u.get('code')) not in ADMIN_CODES:
-        raise ApiError(403, 'Chỉ tài khoản Admin được xóa toàn bộ dữ liệu 5S')
+    # Chỉ tài khoản Admin chính (cấu hình qua biến môi trường ADMIN_CODES) được xóa toàn bộ dữ liệu 5S
+    if norm_code(u.get('code')) not in get_admin_codes():
+        raise ApiError(403, 'Chỉ tài khoản Admin chính được xóa toàn bộ dữ liệu 5S')
     if confirm != RESET_CONFIRM:
         raise ApiError(400, 'Thiếu xác nhận xóa dữ liệu')
     started = time.time()
@@ -905,6 +927,7 @@ def _hide_photos(c, d):
         if isinstance(p, dict) and p.get('photo'):
             p = dict(p)
             p['photo'] = ''
+            p['thumb'] = ''
             p['photo_hidden'] = True
             d['post_shift_5s'] = p
     else:
@@ -1084,6 +1107,49 @@ def report_rows(u, date_from, date_to):
     return {'from': d1.isoformat(), 'to': d2.isoformat(), 'today': vn_today(), 'rows': out}
 
 
+HISTORY_MAX_DAYS = 92
+
+
+def history_rows(u, date_from, date_to):
+    """V32b: Lịch sử ảnh 5S theo khoảng ngày (cho nút Tháng này / Quý này / Năm nay – dữ liệu cũ hơn phần đã tải về máy).
+    Mọi tài khoản dùng được; chỉ trả các khu vực ĐƯỢC XEM ẢNH (khoa mình / được giao / Ban 5S / lãnh đạo)."""
+    d1, d2 = _parse_day(date_from), _parse_day(date_to)
+    if not d1 or not d2 or d2 < d1:
+        raise ApiError(400, 'Khoảng ngày không hợp lệ')
+    if (d2 - d1).days >= HISTORY_MAX_DAYS:
+        raise ApiError(400, 'Mỗi lần tải tối đa %d ngày' % HISTORY_MAX_DAYS)
+    rows, offset = [], 0
+    while True:
+        part = rest('GET', 'records', {
+            'select': 'key,data', 'collection': 'eq.rooms_schedule', 'deleted': 'eq.false',
+            'and': '(rec_date.gte.%s,rec_date.lte.%s)' % (d1.isoformat(), d2.isoformat()),
+            'order': 'key', 'limit': str(PAGE), 'offset': str(offset)})
+        rows.extend(part or [])
+        if not part or len(part) < PAGE:
+            break
+        offset += PAGE
+    rmap = rooms_dept_map()
+    out = []
+    for r in rows:
+        d = r.get('data') or {}
+        p = d.get('post_shift_5s') or {}
+        if not is_storage_url(p.get('photo')):
+            continue
+        rid = d.get('room_id')
+        if not can_view_room_photos(u, rid, rmap.get(str(rid), d.get('department_id')), rmap) \
+                and norm_code(p.get('submitted_by_code')) != norm_code(u.get('code')):
+            continue
+        out.append({
+            'r': rid, 'd': str(d.get('date') or '')[:10], 's': p.get('status') or '',
+            'p': p.get('photo') or '', 'th': p.get('thumb') if is_storage_url(p.get('thumb')) else '',
+            'b': p.get('submitted_by') or '', 'bc': p.get('submitted_by_code') or '',
+            't': p.get('submitted_at') or '', 'sa': p.get('server_at') or '',
+            'ev': p.get('evaluated_by') or '', 'is': p.get('issue') or '', 'rd': p.get('remedy_deadline') or '',
+            'en': p.get('evaluation_notes') or '', 'n': str(p.get('notes') or '')[:300],
+        })
+    return {'from': d1.isoformat(), 'to': d2.isoformat(), 'rows': out}
+
+
 # ---------------------------------------------------------------------------
 # Ảnh
 # ---------------------------------------------------------------------------
@@ -1124,9 +1190,43 @@ def read_json(handler, limit=6 * 1024 * 1024):
         raise ApiError(400, 'JSON không hợp lệ')
 
 
+def _allowed_origin(handler):
+    origin = (handler.headers.get('Origin') or handler.headers.get('origin') or '').strip()
+    if not origin:
+        return None
+    if origin in NATIVE_APP_ORIGINS:
+        return origin
+    if re.match(r'^https?://(localhost|127\.0\.0\.1)(:\d+)?$', origin):
+        return origin
+    extra = env('ALLOWED_ORIGINS', '') or ''
+    allowed = {o.strip().rstrip('/') for o in extra.split(',') if o.strip()}
+    if origin.rstrip('/') in allowed:
+        return origin
+    return None
+
+
+def send_cors_headers(handler):
+    origin = _allowed_origin(handler)
+    if origin:
+        handler.send_header('Access-Control-Allow-Origin', origin)
+        handler.send_header('Vary', 'Origin')
+        handler.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        handler.send_header('Access-Control-Allow-Headers', 'Authorization, Content-Type')
+        handler.send_header('Access-Control-Expose-Headers', 'Date')
+        handler.send_header('Access-Control-Max-Age', '86400')
+
+
+def handle_options(handler):
+    handler.send_response(204)
+    send_cors_headers(handler)
+    handler.send_header('Content-Length', '0')
+    handler.end_headers()
+
+
 def send_json(handler, status, obj):
     body = json.dumps(obj, ensure_ascii=False).encode('utf-8')
     handler.send_response(status)
+    send_cors_headers(handler)
     handler.send_header('Content-Type', 'application/json; charset=utf-8')
     handler.send_header('Cache-Control', 'no-store')
     handler.send_header('Content-Length', str(len(body)))

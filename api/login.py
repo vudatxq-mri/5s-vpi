@@ -59,6 +59,9 @@ def _login(body):
 
 
 class handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        core.handle_options(self)
+
     def do_POST(self):
         core.run(self, lambda: _login(core.read_json(self, 10000)))
 

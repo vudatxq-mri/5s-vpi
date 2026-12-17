@@ -111,10 +111,15 @@
     const card = (key) => {
       const b = c[key];
       const act = this.activeShiftOf(key);
+      // Tên lớp viết đầy đủ (bản iOS / Android biên dịch Tailwind trước, không nhận lớp ghép động)
+      const C = {
+        amber: { on: 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 ring-2 ring-amber-400/50', pill: 'bg-amber-600', txt: 'text-amber-700 dark:text-amber-300' },
+        cyan: { on: 'bg-cyan-50 dark:bg-cyan-950/40 border-cyan-300 dark:border-cyan-700 ring-2 ring-cyan-400/50', pill: 'bg-cyan-600', txt: 'text-cyan-700 dark:text-cyan-300' }
+      };
       const cell = (sk, icon, label, color) => `
-        <div class="p-2 rounded-xl border ${act === sk ? `bg-${color}-50 dark:bg-${color}-950/40 border-${color}-300 dark:border-${color}-700 ring-2 ring-${color}-400/50` : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}">
-          <div class="flex items-center justify-between text-[10.5px] font-black text-slate-800 dark:text-slate-100"><span>${icon} ${label}</span>${act === sk ? `<span class="px-1.5 rounded-full text-[8px] font-bold bg-${color}-600 text-white">Đang diễn ra</span>` : ''}</div>
-          <div class="text-sm font-black font-mono text-${color}-700 dark:text-${color}-300">${b[sk].start} – ${b[sk].end}</div>
+        <div class="p-2 rounded-xl border ${act === sk ? C[color].on : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}">
+          <div class="flex items-center justify-between text-[10.5px] font-black text-slate-800 dark:text-slate-100"><span>${icon} ${label}</span>${act === sk ? `<span class="px-1.5 rounded-full text-[8px] font-bold ${C[color].pill} text-white">Đang diễn ra</span>` : ''}</div>
+          <div class="text-sm font-black font-mono ${C[color].txt}">${b[sk].start} – ${b[sk].end}</div>
         </div>`;
       return `
         <div class="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5">
@@ -227,6 +232,7 @@
         status: p.status || last.status || 'submitted',
         notes: p.notes || last.notes || '',
         after_photo: p.photo || last.after_photo || '',
+        thumb: p.thumb || '',
         photo_hidden: !!(p.photo_hidden || last.photo_hidden),
         evaluator_name: p.evaluated_by || last.evaluator_name || '',
         issue_detected: p.issue || last.issue_detected || '',

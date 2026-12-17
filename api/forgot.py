@@ -53,6 +53,9 @@ def _forgot(h):
 
 
 class handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        core.handle_options(self)
+
     def do_POST(self):
         core.run(self, lambda: _forgot(self))
 

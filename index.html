@@ -2,7 +2,7 @@
 <html lang="vi" class="h-full">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>5S VPI - Quản lý Vệ sinh & Chụp ảnh Báo cáo 5S Bệnh viện Vĩnh Phúc VPI</title>
   
   <!-- PWA & Mobile Web App Meta -->
@@ -16,8 +16,8 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
   <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
   
-  <!-- V28 BẢO MẬT: chỉ cho phép tải mã & ảnh từ nguồn tin cậy (chặn mã độc chèn từ ngoài) -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://ibbmhskkhqeefsyrlptg.supabase.co; media-src 'self' blob:; connect-src 'self' https://ibbmhskkhqeefsyrlptg.supabase.co; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <!-- V32 BẢO MẬT: chỉ cho phép tải mã từ nguồn tin cậy; hỗ trợ tên miền Bệnh viện & Capacitor Native -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' capacitor: ionic:; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' https:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 
   <!-- Tailwind CSS CDN (V28: cố định phiên bản, tránh tự động nhận mã mới không kiểm soát) -->
   <script src="https://cdn.tailwindcss.com/3.4.16"></script>
@@ -95,7 +95,7 @@
       <span id="top-user-display" class="text-[11px] bg-slate-800 text-slate-200 border border-slate-700 px-2.5 py-0.5 rounded-full hidden md:inline-flex items-center space-x-1"></span>
       <span class="text-[10px] bg-indigo-950/70 text-indigo-300 border border-indigo-700/60 px-2.5 py-0.5 rounded-full hidden xl:inline-flex items-center space-x-1">
         <i data-lucide="shield-check" class="w-3 h-3 text-emerald-400"></i>
-        <span>Phát triển bởi <strong class="text-white">Vũ Đạt, Bệnh viện Vĩnh Phúc VPI</strong></span>
+        <span>Quản trị bởi <strong class="text-white">Phòng QLCL &amp; Tổ CNTT — Bệnh viện Vĩnh Phúc VPI</strong></span>
       </span>
     </div>
 
@@ -107,15 +107,14 @@
         <span id="notif-count" class="hidden px-1.5 py-0.2 text-[9px] font-black font-mono rounded-full bg-red-600 text-white animate-pulse"></span>
       </button>
 
-      <!-- Nút Hỗ trợ & Hotline 24/7 -->
-      <button onclick="app5s.openContactSupportModal()" title="Thông tin liên hệ & Hỗ trợ kỹ thuật: vudatxq@gmail.com - Hotline: +84916306115" class="bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 font-semibold px-2.5 py-1 rounded-lg border border-emerald-700/60 flex items-center space-x-1.5 transition">
+      <!-- Nút Hỗ trợ kỹ thuật Bệnh viện -->
+      <button onclick="app5s.openContactSupportModal()" title="Thông tin liên hệ & Hỗ trợ kỹ thuật Hệ thống 5S Bệnh viện Vĩnh Phúc VPI" class="bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 font-semibold px-2.5 py-1 rounded-lg border border-emerald-700/60 flex items-center space-x-1.5 transition">
         <i data-lucide="phone-call" class="w-3.5 h-3.5 text-emerald-400"></i>
-        <span class="hidden lg:inline font-mono text-[11px] font-bold">+84916306115</span>
         <span class="hidden sm:inline text-[11px]">Hỗ trợ</span>
       </button>
 
-      <!-- Nút Góp ý / Nhắn tin cho Admin -->
-      <button onclick="app5s.openFeedbackModal()" title="Nhắn tin / Góp ý kiến cho Admin (Vũ Đạt)" class="bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 font-semibold px-2.5 py-1 rounded-lg border border-indigo-700/60 flex items-center space-x-1.5 transition">
+      <!-- Nút Góp ý / Nhắn tin cho Quản trị viên -->
+      <button onclick="app5s.openFeedbackModal()" title="Nhắn tin / Góp ý kiến cho Ban Quản trị 5S" class="bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 font-semibold px-2.5 py-1 rounded-lg border border-indigo-700/60 flex items-center space-x-1.5 transition">
         <i data-lucide="message-square-plus" class="w-3.5 h-3.5 text-indigo-400"></i>
         <span class="hidden sm:inline text-[11px]">Góp ý Admin</span>
       </button>
@@ -277,20 +276,21 @@
         <td style="width: 50%; text-align: center; vertical-align: top;">
           <strong>CÁN BỘ KIỂM TRA 5S TOÀN VIỆN<br>HỘI ĐỒNG 5S</strong><br>
           <em>(Ký, ghi rõ họ tên)</em><br><br><br><br>
-          <strong>KTV. Vũ Bá Đạt</strong>
+          <strong>Đại diện Hội đồng 5S</strong>
         </td>
         <td style="width: 50%; text-align: center; vertical-align: top;">
           <strong>TRƯỞNG BAN CHỈ ĐẠO 5S<br>BỆNH VIỆN VĨNH PHÚC VPI</strong><br>
           <em>(Ký, ghi rõ họ tên)</em><br><br><br><br>
-          <strong>ThS. BSCKII. Phạm Quỳnh Hưng</strong>
+          <strong>Trưởng Ban Chỉ đạo 5S</strong>
         </td>
       </tr>
     </table>
   </div>
 
-  <!-- Service Worker Registration cho PWA -->
+  <!-- Service Worker Registration cho PWA (tự tắt khi chạy trong App Native Capacitor) -->
   <script>
-    if ('serviceWorker' in navigator) {
+    const isCapacitorNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+    if (!isCapacitorNative && 'serviceWorker' in navigator) {
       // V30: phát hiện phiên bản mới => hiện dải "Đã có phiên bản mới – Cập nhật"
       let hadController = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -313,13 +313,17 @@
   <!-- Modal Container for Emergency Notice, Account & Department Modals -->
   <div id="modal-container"></div>
 
+  <!-- Cấu hình trung tâm & cầu nối Native Capacitor (V32) -->
+  <script src="app-config.js?v=20261217_v32b"></script>
   <!-- Main JavaScript App -->
-  <script src="app.js?v=20261212_v31"></script>
+  <script src="app.js?v=20261217_v32b"></script>
   <!-- V29: danh mục khu vực theo Google Sheet, phân quyền khu vực, tab Thống kê (khu vực / thi đua / cá nhân vi phạm) -->
-  <script src="app-v29.js?v=20261212_v31"></script>
+  <script src="app-v29.js?v=20261217_v32b"></script>
   <!-- V30: hòm thư 2 chiều, cài đặt App, thông báo phiên bản mới / thông báo mới, quyền xem ảnh theo khoa -->
-  <script src="app-v30.js?v=20261212_v31"></script>
+  <script src="app-v30.js?v=20261217_v32b"></script>
   <!-- V31: giờ chuẩn máy chủ, lịch sử theo ngày, khung giờ 2 khối, đánh giá khoa & thông báo khắc phục -->
-  <script src="app-v31.js?v=20261212_v31"></script>
+  <script src="app-v31.js?v=20261217_v32b"></script>
+  <!-- V32b: ảnh 5S nhẹ (WebP + ảnh thu nhỏ), lịch sử theo khoảng thời gian -->
+  <script src="app-v32.js?v=20261217_v32b"></script>
 </body>
 </html>

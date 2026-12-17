@@ -1627,7 +1627,8 @@
   // Admin chính (tài khoản quản trị gốc) - dùng cho thao tác không hoàn tác như xóa toàn bộ dữ liệu 5S
   P.isRootAdmin = function () {
     const u = this.getCurrentUser();
-    const codes = (typeof REVIEW_POLICY !== 'undefined' && REVIEW_POLICY.ADMIN_CODES) || ['BV-345'];
+    const cfgCodes = (typeof window !== 'undefined' && window.VPI_5S_CONFIG && window.VPI_5S_CONFIG.primaryAdminCodes) || null;
+    const codes = cfgCodes || (typeof REVIEW_POLICY !== 'undefined' && REVIEW_POLICY.ADMIN_CODES) || ['ADMIN-VPI'];
     return !!(u && codes.includes(normCode(u.code)));
   };
 

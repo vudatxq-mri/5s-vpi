@@ -33,6 +33,9 @@ def _change(handler_self):
 
 
 class handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        core.handle_options(self)
+
     def do_POST(self):
         core.run(self, lambda: _change(self))
 

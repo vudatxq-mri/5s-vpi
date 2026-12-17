@@ -20,9 +20,13 @@
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
   const APP_RELEASE = {
-    version: 'V31',
-    date: '12/12/2026',
+    version: 'V32b',
+    date: '17/12/2026',
     notes: [
+      'Sửa lỗi tải lại App trên điện thoại không thấy ảnh 5S các khu vực đã gửi (bộ nhớ máy đầy hoặc có ảnh chưa gửi được).',
+      'Lịch sử: chọn nhanh Hôm nay / Hôm qua / 7 ngày / Tháng này / Quý này / Năm nay, ảnh nhóm theo từng ngày.',
+      'Ảnh 5S nhẹ hơn mà vẫn rõ (1280px, WebP), danh sách dùng ảnh thu nhỏ nên tải nhanh, không giật.',
+      'Khu vực 5S: bỏ các ô thống kê trùng lặp, bộ lọc số to rõ ràng, hiện giờ cập nhật gần nhất.',
       'Lịch sử chụp & chấm 5S theo từng ngày: đủ mọi ảnh đã gửi trong ngày, sang ngày mới tự chuyển sang ngày mới; giờ ghi nhận theo giờ chuẩn của máy chủ.',
       'Bỏ ca đêm. Khung giờ ca sáng / ca chiều riêng cho Khối chuyên môn và Khối hành chính.',
       'Sửa thống kê hoạt động (không còn số âm, đúng theo ngày đang chọn); bấm từng ô để xem danh sách khu vực tương ứng.',

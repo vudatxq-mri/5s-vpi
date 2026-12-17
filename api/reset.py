@@ -12,6 +12,9 @@ import _core as core  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        core.handle_options(self)
+
     def do_POST(self):
         def go():
             user = core.authenticate(self.headers)

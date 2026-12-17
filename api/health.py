@@ -8,6 +8,9 @@ import _core as core  # noqa: E402
 
 
 class handler(BaseHTTPRequestHandler):
+    def do_OPTIONS(self):
+        core.handle_options(self)
+
     def do_GET(self):
         def go():
             staff = core.rest('GET', 'records', {'select': 'key', 'collection': 'eq.staff',
