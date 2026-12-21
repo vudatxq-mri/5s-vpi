@@ -9,15 +9,15 @@
  *  - Khi mất mạng, API trả về mã 503 (trước đây trả 200 khiến app tưởng đã đồng bộ thành công)
  */
 
-const CACHE_NAME = "vpi-5s-cache-v33d_20261221";
+const CACHE_NAME = "vpi-5s-cache-v33e_20261221";
 const STATIC_ASSETS = [
   "/",
-  "/app-config.js?v=20261221_v33d",
-  "/app.js?v=20261221_v33d",
-  "/app-v29.js?v=20261221_v33d",
-  "/app-v30.js?v=20261221_v33d",
-  "/app-v31.js?v=20261221_v33d",
-  "/app-v32.js?v=20261221_v33d",
+  "/app-config.js?v=20261221_v33e",
+  "/app.js?v=20261221_v33e",
+  "/app-v29.js?v=20261221_v33e",
+  "/app-v30.js?v=20261221_v33e",
+  "/app-v31.js?v=20261221_v33e",
+  "/app-v32.js?v=20261221_v33e",
   "/style.css?v=20261120_v25",
   "/css/app.css?v=20261120_v25",
   "/manifest.json",
