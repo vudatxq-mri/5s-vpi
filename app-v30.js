@@ -344,6 +344,13 @@
     if (window.app5s) window.app5s.showToast('✅ Đã cài đặt App 5S VPI. Mở từ biểu tượng trên màn hình / thanh Start.');
   });
 
+  // V33d: nút cài đặt trong màn hình đăng nhập & chân trang (thanh đầu trang bị ẩn trên điện thoại)
+  P.installButtonHtml = function () {
+    const native = window.VPI_5S_NATIVE && window.VPI_5S_NATIVE.isNative && window.VPI_5S_NATIVE.isNative();
+    if (isStandalone() || native) return '';
+    return `<button type="button" data-install-app onclick="app5s.installApp()" class="w-full py-2.5 px-3 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 text-xs font-black flex items-center justify-center space-x-1.5"><i data-lucide="download" class="w-4 h-4"></i><span>Cài App 5S ra màn hình chính</span></button>`;
+  };
+
   P.installApp = async function () {
     if (isStandalone()) { this.showToast('App 5S VPI đã được cài đặt và đang chạy như một ứng dụng.'); return; }
     if (installPrompt) {
@@ -386,6 +393,7 @@
         ${box('Máy Mac – Safari', ['Mở App 5S VPI bằng Safari (macOS Sonoma trở lên).', 'Menu <b>Tệp (File) → Thêm vào Dock</b>.'], safariMac)}
         ${box('iPhone / iPad – Safari', ['Mở App 5S VPI bằng Safari.', 'Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên).', 'Chọn <b>Thêm vào MH chính</b> → <b>Thêm</b>.'], ios)}
         ${box('Điện thoại Android – Chrome', ['Mở App 5S VPI bằng Chrome.', 'Menu <b>⋮ → Cài đặt ứng dụng</b> (hoặc <b>Thêm vào màn hình chính</b>).'], android)}
+        ${box('Redmi / Xiaomi / POCO – khi menu không có mục trên hoặc cài xong không thấy biểu tượng', ['Mở <b>Cài đặt</b> của điện thoại → <b>Ứng dụng → Quản lý ứng dụng → Chrome → Quyền khác</b>.', 'Bật <b>Lối tắt trên màn hình chính</b>.', 'Vào CH Play cập nhật <b>Google Chrome</b>, tắt hẳn Chrome rồi mở lại App và cài lại.'], android && /Redmi|Xiaomi|POCO|MIUI/i.test(ua))}
         ${firefox ? '<div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200">Firefox trên máy tính chưa hỗ trợ cài đặt ứng dụng web. Vui lòng mở App bằng Chrome hoặc Edge để cài đặt.</div>' : ''}
         <p class="text-[10.5px] text-slate-400">Bản đã cài tự cập nhật khi có phiên bản mới; dữ liệu dùng chung với bản trên trình duyệt.</p>
       </div>`);
